@@ -1,0 +1,106 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+    
+    // Trusted Admin check: requires either custom token claim or a verified document
+    // in /admins/{uid} which ordinary clients can never create or modify.
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.role == 'admin' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Admins collection: Client writes are strictly forbidden.
+    // Client reads are restricted strictly to an admin checking their own record (or denied).
+    // Admin documents must be provisioned manually in the Firebase Console under Spark constraints.
+    match /admins/{adminId} {
+      allow read: if isAuthenticated() && request.auth.uid == adminId;
+      allow write: if false;
+    }
+
+    // Users collection:
+    // Normal users must only read and update their own document.
+    // They must never read other users' private profiles.
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      
+      // Client create payload must enforce role = 'user', blocked = false, matching UID
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.role == 'user'
+        && request.resource.data.blocked == false;
+
+      // Protected fields: role, blocked, createdAt, and uid can never be altered by the client.
+      // Blocked users cannot update their records.
+      allow update: if isOwner(uid)
+        && resource.data.blocked != true
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'blocked', 'createdAt', 'uid']);
+
+      // Account deletion allowed for owner or trusted admin
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // Licenses collection:
+    // Ordinary users can NEVER update their license to self-grant premium access.
+    match /licenses/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      
+      // Create allowed strictly once upon registration with trial-only fields
+      allow create: if isOwner(uid)
+        && !exists(/databases/$(database)/documents/licenses/$(uid))
+        && request.resource.data.keys().hasOnly(['plan', 'status', 'source', 'trialStart'])
+        && request.resource.data.plan == 'trial'
+        && request.resource.data.status == 'trial'
+        && request.resource.data.source == 'trial'
+        && request.resource.data.trialStart == request.time;
+
+      // License updates must strictly come from backend/admin
+      allow update: if isAdmin();
+
+      // Deletion permitted for owner (during account deletion) or admin
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    // Devices collection:
+    // Enforces strict ownership per device document
+    match /devices/{deviceDocId} {
+      allow read, delete: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      
+      allow create: if isAuthenticated()
+        && request.resource.data.uid == request.auth.uid
+        && deviceDocId == request.auth.uid + '_' + request.resource.data.deviceId;
+
+      allow update: if isAuthenticated()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == request.auth.uid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['uid', 'deviceId']);
+    }
+
+    // Plans collection
+    match /plans/{planId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Announcements collection
+    match /announcements/{announcementId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // App config
+    match /appConfig/{configId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "146101142639",
+    "project_id": "onecreatorsoft",
+    "storage_bucket": "onecreatorsoft.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:146101142639:android:875697fbafc919a133b99a",
+        "android_client_info": {
+          "package_name": "com.alaminitbd.onecreatorsoft"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "146101142639-fh6r7qbqe37m0ek98l5u79e3nqb63k7d.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBRLIFG29tpW3CiJT0cNYRQjsYvgmFeidM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "146101142639-fh6r7qbqe37m0ek98l5u79e3nqb63k7d.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

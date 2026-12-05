@@ -1,0 +1,1028 @@
+# AR CREATOR STUDIO — PHASE 04D
+# PROFESSIONAL VIDEO MANUAL CONTROLS & LIVE TELEMETRY
+
+**Development Mode:** Preserve-First Production Implementation  
+**Phase:** 04D  
+**Project:** AR Creator Studio  
+**Application ID:** com.alaminitbd.onecreatorsoft  
+**Firebase Project:** onecreatorsoft  
+**Room Database:** Version 6  
+**Previous Accepted Phase:** Phase 04C — Video Hardware Capability Detection & Stabilization Foundation
+
+---
+
+# CRITICAL INSTRUCTION — PERSISTENT PROGRESS & RESUME SYSTEM
+
+This project must be developed in a way that allows work to continue safely even if:
+
+- AI Studio coding limits are exhausted.
+- The model session expires.
+- The browser or workspace is interrupted.
+- The user starts a new AI Studio conversation.
+- The implementation is only partially complete.
+- A build or test takes longer than the available execution time.
+
+You MUST establish a persistent project progress and recovery system before making production code changes.
+
+## A. Create these project documentation files
+
+Create the following files in the project workspace:
+
+1. `PHASE_04D_MASTER_PLAN.md`
+2. `PHASE_04D_PROGRESS.md`
+3. `PHASE_04D_CHANGELOG.md`
+4. `PHASE_04D_TEST_RESULTS.md`
+5. `PHASE_04D_RESUME_PROMPT.md`
+
+These are development checkpoint documents. They must not be packaged into the Android application.
+
+## B. PHASE_04D_PROGRESS.md
+
+This file is the authoritative progress tracker.
+
+It must contain:
+
+- Project identity
+- Current phase
+- Current implementation status
+- Completed tasks
+- In-progress tasks
+- Pending tasks
+- Blocked tasks
+- Files created
+- Files modified
+- Files not to modify
+- Latest successful build
+- Latest successful test run
+- Failed tests and their causes
+- Known issues
+- Exact next action
+- Exact resume checkpoint
+
+Use these status labels:
+
+- NOT_STARTED
+- IN_PROGRESS
+- COMPLETE
+- PARTIALLY_COMPLETE
+- BLOCKED
+- NEEDS_VERIFICATION
+
+Update this document immediately after each major task.
+
+Do not wait until the entire phase is finished.
+
+## C. PHASE_04D_CHANGELOG.md
+
+Record every production source change.
+
+For each change, document:
+
+- Task ID
+- Date/time if available
+- File path
+- What changed
+- Why it changed
+- Related tests
+- Whether the change compiled successfully
+
+Never claim a file was changed unless it actually was.
+
+## D. PHASE_04D_TEST_RESULTS.md
+
+Record:
+
+- Exact Gradle commands
+- Test suites executed
+- Passed count
+- Failed count
+- Skipped count
+- Build status
+- APK output path
+- APK size
+- Lint result
+- Environment blockers
+
+Do not overwrite older test results. Append new execution records.
+
+## E. PHASE_04D_RESUME_PROMPT.md
+
+Maintain a ready-to-copy continuation prompt.
+
+It must explain:
+
+1. What Phase 04D is.
+2. What has already been implemented.
+3. What remains incomplete.
+4. Which files were modified.
+5. Which tasks must not be repeated.
+6. The latest successful build/test state.
+7. The exact next implementation step.
+8. The preservation requirements.
+9. How to verify whether the current workspace still contains the previous changes.
+
+Keep this prompt updated after each major implementation checkpoint.
+
+## F. CODING LIMIT / INTERRUPTION RECOVERY PROTOCOL
+
+If the coding limit is approaching, execution time is running out, or the session may stop:
+
+STOP starting new features.
+
+Instead:
+
+1. Finish or safely isolate the current edit.
+2. Save all completed source changes.
+3. Save the latest progress state.
+4. Update PHASE_04D_PROGRESS.md.
+5. Update PHASE_04D_CHANGELOG.md.
+6. Update PHASE_04D_TEST_RESULTS.md.
+7. Update PHASE_04D_RESUME_PROMPT.md.
+8. Record the exact next action.
+9. Identify incomplete or potentially broken files.
+10. Record whether the latest code compiles.
+
+Never mark incomplete tasks COMPLETE.
+
+Never claim the phase is complete because the coding limit was reached.
+
+### Mandatory final interruption response
+
+If work must stop because of a limit, return:
+
+**PHASE 04D CHECKPOINT SAVED**
+
+- Completed tasks
+- Incomplete tasks
+- Current files changed
+- Latest build status
+- Latest test status
+- Known risks
+- Exact resume point
+- Location of all five progress documents
+
+Tell the user to start a new AI Studio session and paste the contents of `PHASE_04D_RESUME_PROMPT.md`.
+
+## G. NEW SESSION RESUME RULES
+
+When the user resumes this project in a new session:
+
+1. Inspect all five Phase 04D progress documents.
+2. Inspect the actual source files.
+3. Verify whether previous changes are present.
+4. Compare the source state against the saved changelog.
+5. Inspect the latest Git diff/status if Git is available.
+6. Inspect the current Gradle build state.
+7. Do not recreate files that already exist.
+8. Do not reapply completed changes.
+9. Do not duplicate DataStore keys, UI controls, classes, or tests.
+10. Continue from the exact next incomplete task.
+
+If the previous workspace is unavailable or source changes are missing, STOP and explain which files or artifacts must be restored.
+
+Never pretend that progress documents alone restore missing source code.
+
+The progress files are a recovery map, not a substitute for the actual project source.
+
+---
+
+# 1. PROJECT CONTEXT
+
+AR Creator Studio has completed:
+
+- Camera & Teleprompter Decoupling
+- Phase 02 — Photo Capture Mode
+- Phase 03 — Photo Pro Manual Controls
+- Phase 04A — Video Architecture Audit
+- Phase 04B — Video Engine Hardening & Stability Foundation
+- Phase 04C — Video Hardware Capability Detection & Stabilization Foundation
+
+Phase 04C has introduced:
+
+- VideoHardwareCapabilityResolver
+- VideoStabilizationModels
+- VideoDynamicRangeModels
+- VideoCaptureCompatibilityResolver
+- VideoHardwareCapabilitySheet
+- OIS/EIS capability detection
+- SDR/HDR hardware profiling
+- Quality × FPS × Stabilization compatibility matrix
+- VideoCaptureMetadata schema v3
+- Async hardware probing and per-lens caching
+
+Current verified dependencies from the Phase 04C report:
+
+- CameraX 1.5.0
+- Media3 1.11.1
+- Room 2.7.0
+
+Verify actual versions before relying on them.
+
+The shared recording engine is:
+
+`camera/SharedCameraVideoEngine.kt`
+
+It is used by:
+
+- Camera Studio Video Mode
+- Teleprompter Studio recording mode
+
+Camera Studio and Teleprompter Studio must remain independent tools.
+
+---
+
+# 2. LOCKED PROJECT IDENTITY
+
+Do not change:
+
+- App name: AR Creator Studio
+- Application ID: com.alaminitbd.onecreatorsoft
+- Namespace: com.alaminitbd.onecreatorsoft
+- Firebase project: onecreatorsoft
+- Firebase plan/configuration
+- Official brand logo
+- Launcher icons
+- Existing app metadata
+- Room database version 6
+- Migrations V1–V6
+
+All existing functionality must be preserved.
+
+# 3. ABSOLUTE PRESERVATION RULES
+
+## Photo Mode
+
+Do not modify or regress:
+
+- CameraPhotoEngine
+- Photo Capture Mode
+- PhotoCaptureReviewDialog
+- PhotoModeControls
+- PhotoProCapabilityResolver
+- PhotoProControlsPanel
+- Photo manual ISO
+- Photo manual shutter
+- Photo manual focus
+- Photo white balance
+- Photo AE/AF lock
+- CAM_PHOTO_* preferences
+- CAM_PHOTO_PRO_* preferences
+
+Video Pro controls must have their own implementation.
+
+Do not simply reuse Photo Pro UI or ViewModels.
+
+## Teleprompter Studio
+
+Preserve:
+
+- TeleprompterRecorderController
+- SmartTeleprompterComponent
+- TeleprompterStudioViewModel
+- Independent recording UI
+- Script auto-scroll synchronization
+- Existing teleprompter recording preferences
+
+The Teleprompter engine currently uses:
+
+`enableContinuousMonitors = false`
+
+All new Phase 04D controls must remain Camera Studio-only.
+
+Do not apply Camera Studio manual exposure preferences to Teleprompter recordings.
+
+## Phase 04B and 04C
+
+Preserve:
+
+- IO-based video finalization
+- Storage monitoring
+- Thermal monitoring
+- Audio VU meter
+- Recording mute
+- Front camera mirror
+- Gallery export
+- Video metadata v3
+- OIS/EIS capability detection
+- Stabilization configuration
+- Dynamic range profiling
+- Quality/FPS compatibility matrix
+- Async capability probing
+- Per-lens capability cache
+
+Do not rewrite SharedCameraVideoEngine.
+
+---
+
+# 4. TASK A — READ-ONLY VIDEO MANUAL CONTROL ARCHITECTURE AUDIT
+
+Before production code changes, perform a focused read-only inspection.
+
+Inspect:
+
+- SharedCameraVideoEngine.kt
+- VideoHardwareCapabilityResolver.kt
+- VideoStabilizationModels.kt
+- VideoCaptureCompatibilityResolver.kt
+- VideoMetadataBuilder.kt
+- CameraStudioManager.kt
+- CameraStudioState.kt
+- CameraStudioViewModel.kt
+- CameraStudioScreen.kt
+- PreferencesManager.kt
+- Strings.kt
+- Existing Camera2Interop configuration
+- CameraX VideoCapture and Recorder configuration
+
+Verify the actual APIs available in the installed CameraX and Camera2 dependencies.
+
+Determine:
+
+1. Whether manual ISO can safely affect the VideoCapture session.
+2. Whether manual exposure time can safely affect recorded video.
+3. Whether manual focus can be applied to the active recording pipeline.
+4. Whether manual white balance can be configured safely.
+5. Whether AE lock can be applied.
+6. Whether AF lock can be applied.
+7. Whether the existing stabilization configuration conflicts with manual controls.
+8. Whether the CameraX Recorder pipeline supports the required capture request behavior.
+9. Whether Preview and VideoCapture can share compatible Camera2 parameters.
+10. Which controls are actually hardware-supported.
+
+Produce a capability and compatibility report before modifying code.
+
+If an API is unavailable, do not invent it.
+
+If CameraX cannot safely expose a requested control, identify the limitation and provide the safest supported implementation.
+
+Do not replace CameraX Recorder with MediaRecorder or MediaCodec in this phase.
+
+---
+
+# 5. TASK B — VIDEO PRO MODE ARCHITECTURE
+
+Introduce a separate Video Pro control architecture.
+
+Suggested files:
+
+- `camera/VideoProModels.kt`
+- `camera/VideoProCapabilityResolver.kt`
+- `camera/VideoProController.kt`
+- `ui/camera/VideoProControlsPanel.kt`
+
+Use actual project package structure.
+
+Do not create duplicate classes if equivalent components already exist.
+
+Video Pro Mode must be independent of Photo Pro Mode.
+
+Suggested modes:
+
+- AUTO
+- PRO
+
+AUTO mode must preserve the existing CameraX automatic exposure and focus behavior.
+
+PRO mode may expose only controls that are genuinely configurable on the active camera and recording pipeline.
+
+Use hardware capability-driven control visibility.
+
+Never expose a fake slider.
+
+---
+
+# 6. TASK C — MANUAL ISO CONTROL
+
+Implement video manual ISO only if the active VideoCapture pipeline can reliably apply it.
+
+Inspect:
+
+`CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE`
+
+Potential control:
+
+- Manual ISO slider
+- AUTO ISO
+- Hardware minimum and maximum
+- Safe ISO step selection
+- Current requested ISO
+- Actual applied ISO telemetry, if available
+
+Rules:
+
+1. Clamp values to the hardware-supported range.
+2. Never assume every camera supports manual ISO.
+3. Never claim manual ISO is active just because the UI slider changes.
+4. Verify actual applied values through a reliable capture result where possible.
+5. Preserve AUTO mode as the default.
+6. If manual ISO conflicts with the active AE mode or CameraX Recorder pipeline, disable the control and explain why.
+
+Do not sacrifice recording stability to force manual ISO.
+
+---
+
+# 7. TASK D — MANUAL SHUTTER SPEED
+
+Implement manual shutter speed only if it can safely control the active video recording session.
+
+Inspect:
+
+`CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE`
+
+Potential shutter values may include:
+
+- 1/8000
+- 1/4000
+- 1/2000
+- 1/1000
+- 1/500
+- 1/250
+- 1/120
+- 1/60
+- 1/50
+- 1/30
+- 1/15
+
+These are example UI choices only.
+
+Generate the actual available options from the device capability range and compatible FPS constraints.
+
+Important:
+
+- A 30 FPS recording requires a frame interval of approximately 33.3 ms.
+- A shutter duration must not exceed a safe frame interval unless the capture pipeline and device explicitly support the behavior.
+- Avoid impossible shutter/FPS combinations.
+- Do not silently change recording FPS.
+- Do not claim a selected shutter value is applied without confirmation.
+
+If manual exposure time cannot safely be implemented through CameraX Recorder, report it as unsupported in this pipeline.
+
+---
+
+# 8. TASK E — MANUAL FOCUS
+
+Inspect:
+
+`CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE`
+
+Determine:
+
+- Whether the lens supports manual focus.
+- Minimum focus distance.
+- Fixed-focus status.
+- Whether Camera2Interop can apply focus distance to the actual VideoCapture session.
+
+Potential UI:
+
+- AUTO focus
+- Manual focus slider
+- Near/far indicator
+- Current requested focus distance
+- Actual confirmed focus distance, where available
+
+Requirements:
+
+- Respect the hardware focus range.
+- Fixed-focus cameras must not display a manual focus slider.
+- Do not claim a focus value was applied without evidence.
+- Preserve tap-to-focus in AUTO mode.
+- Preserve the existing recording workflow.
+
+---
+
+# 9. TASK F — MANUAL WHITE BALANCE
+
+Inspect:
+
+- `CONTROL_AWB_AVAILABLE_MODES`
+- `COLOR_CORRECTION_MODE`
+- `COLOR_CORRECTION_GAINS`
+- `COLOR_CORRECTION_TRANSFORM`
+
+Determine which white balance operations can actually be applied to VideoCapture.
+
+Potential options:
+
+- AUTO
+- DAYLIGHT
+- CLOUDY
+- SHADE
+- INCANDESCENT
+- FLUORESCENT
+- WARM FLUORESCENT
+
+Manual Kelvin temperature should only be exposed if a real, reliable implementation exists.
+
+Do not fake Kelvin support by mapping arbitrary values to approximate presets.
+
+If manual Kelvin cannot be applied safely, explicitly report:
+
+"Manual Kelvin white balance is unavailable in this recording pipeline."
+
+Do not alter Photo Pro white balance behavior.
+
+---
+
+# 10. TASK G — AE/AF LOCK
+
+Implement hardware-aware AE and AF lock only where the active video session supports them.
+
+Inspect:
+
+- CONTROL_AE_LOCK_AVAILABLE
+- CONTROL_AF_AVAILABLE_MODES
+- CONTROL_AF_MODE
+- CONTROL_AE_MODE
+- Existing tap-to-focus implementation
+
+Potential UI:
+
+- AE LOCK toggle
+- AF LOCK toggle
+- Combined AE/AF lock status
+
+Rules:
+
+1. Do not expose unsupported locks.
+2. Do not report a lock as active unless the relevant capture result confirms it.
+3. Preserve tap-to-focus.
+4. Prevent conflicting AF commands while manual focus is active.
+5. Handle camera switching and mode switching safely.
+6. Restore automatic behavior when returning to AUTO mode.
+
+---
+
+# 11. TASK H — CAMERA2 REQUEST AND CAMERAX COMPATIBILITY
+
+This is the most important engineering task.
+
+Investigate how CameraX 1.5.0 configures Preview and VideoCapture.
+
+Determine whether Camera2Interop options applied to Preview also affect VideoCapture.
+
+Do not assume they do.
+
+If a parameter must be applied to both use cases, verify the correct implementation.
+
+Use a dedicated configuration abstraction.
+
+Suggested model:
+
+`VideoProCaptureRequest`
+
+Potential fields:
+
+- aeMode
+- sensitivityIso
+- exposureTimeNs
+- focusDistance
+- awbMode
+- colorCorrectionGains
+- aeLock
+- afMode
+- stabilizationMode
+
+Only include fields that are supported by the actual installed APIs.
+
+Important:
+
+- Avoid conflicting request options.
+- Do not overwrite existing CameraX defaults unnecessarily.
+- Preserve stabilization configuration from Phase 04C.
+- Avoid unnecessary camera rebinds.
+- Avoid restarting recording to change a setting unless explicitly required and communicated.
+- If a setting requires session rebinding, explain the limitation.
+- Never silently change quality or FPS.
+
+If reliable manual control cannot be implemented using the current CameraX architecture, implement the honest capability reporting and keep the affected control disabled.
+
+Do not migrate to a custom MediaCodec pipeline in Phase 04D.
+
+---
+
+# 12. TASK I — LIVE VIDEO EXPOSURE TELEMETRY
+
+Create a compact telemetry model.
+
+Suggested file:
+
+`camera/VideoProTelemetry.kt`
+
+Where reliable Camera2 capture results are available, display:
+
+- Actual ISO
+- Actual exposure time
+- Actual focus distance
+- Actual AE state
+- Actual AF state
+- Actual AWB state
+- Actual stabilization state
+- Camera facing
+- Current recording FPS, only if measured reliably
+
+Separate:
+
+- Requested value
+- Configured value
+- Confirmed value
+- Unknown value
+
+Do not substitute the requested value for actual telemetry.
+
+Use throttled state updates to prevent unnecessary recompositions.
+
+Avoid adding an ImageAnalysis use case.
+
+Do not introduce a second camera session.
+
+---
+
+# 13. TASK J — VIDEO PRO UI
+
+Create a compact professional interface.
+
+Suggested structure:
+
+Camera Studio → Video Mode → AUTO / PRO selector.
+
+PRO panel:
+
+1. ISO
+2. Shutter
+3. Focus
+4. White Balance
+5. AE Lock
+6. AF Lock
+7. Live telemetry
+
+UI requirements:
+
+- Keep the camera preview visible.
+- Avoid a full-screen control panel.
+- Use expandable or collapsible controls.
+- Use responsive Compose layout.
+- Keep touch targets accessible.
+- Provide clear AUTO reset.
+- Show unavailable controls as disabled with explanations.
+- Do not overcrowd the recording interface.
+- Preserve existing Video Settings and stabilization UI.
+- Preserve RTL support.
+
+Use a professional but readable DSLR-style design.
+
+---
+
+# 14. TASK K — PREFERENCES AND STATE ISOLATION
+
+Create new DataStore keys only where necessary.
+
+Suggested isolated keys:
+
+- CAM_VIDEO_PRO_MODE
+- CAM_VIDEO_PRO_ISO
+- CAM_VIDEO_PRO_SHUTTER
+- CAM_VIDEO_PRO_FOCUS
+- CAM_VIDEO_PRO_WHITE_BALANCE
+- CAM_VIDEO_PRO_AE_LOCK
+- CAM_VIDEO_PRO_AF_LOCK
+
+Use existing naming conventions.
+
+Rules:
+
+- AUTO mode is the default.
+- Unsupported saved settings must be safely reset or ignored.
+- Revalidate saved settings when switching cameras.
+- Do not apply Photo Pro preferences to Video Pro.
+- Do not modify CAM_PHOTO_*.
+- Do not modify CAM_PHOTO_PRO_*.
+- Do not modify SR_*.
+- Do not modify Teleprompter settings.
+
+Never persist a setting as successfully active when the hardware cannot apply it.
+
+---
+
+# 15. TASK L — VIDEO METADATA SCHEMA V4
+
+Phase 04C introduced VideoCaptureMetadata schema v3.
+
+Preserve all v1, v2 and v3 parsing compatibility.
+
+If needed, introduce schema v4 additively.
+
+Potential fields:
+
+- requestedVideoMode
+- requestedIso
+- confirmedIso
+- requestedExposureTimeNs
+- confirmedExposureTimeNs
+- requestedFocusDistance
+- confirmedFocusDistance
+- requestedWhiteBalance
+- confirmedWhiteBalance
+- aeLockRequested
+- aeLockConfirmed
+- afLockRequested
+- afLockConfirmed
+- telemetryAvailable
+
+Rules:
+
+- Do not persist invented values.
+- Keep unavailable values null or UNKNOWN.
+- Keep requested and confirmed fields separate.
+- Do not change Room database schema.
+- Do not break existing saved videos.
+- Maintain safe JSON parsing for malformed or older metadata.
+
+If a schema v4 upgrade is unnecessary, retain v3 and explain why.
+
+---
+
+# 16. TASK M — FIVE-LANGUAGE LOCALIZATION
+
+All new user-visible strings must support:
+
+- Bengali (bn)
+- English (en)
+- Hindi (hi)
+- Arabic (ar)
+- Urdu (ur)
+
+Translate:
+
+- AUTO / PRO mode
+- ISO labels and explanations
+- Shutter speed labels
+- Focus labels
+- White balance labels
+- AE/AF lock
+- Telemetry labels
+- Unsupported capability messages
+- Applied/confirmed status
+- Unknown status
+- Reset to Auto
+- Manual control unavailable messages
+
+Requirements:
+
+- No blank translation values.
+- No hardcoded English Compose labels.
+- Arabic and Urdu RTL support.
+- Preserve existing translations.
+- Add localization completeness tests.
+
+---
+
+# 17. TASK N — PERFORMANCE AND SAFETY
+
+Requirements:
+
+- Hardware inspection runs off the main thread.
+- No expensive work during recomposition.
+- No leaked coroutine scopes.
+- No unbounded telemetry updates.
+- Throttle telemetry updates appropriately.
+- Avoid unnecessary camera rebinding.
+- Preserve Preview + VideoCapture architecture.
+- No additional ImageAnalysis.
+- No duplicate camera sessions.
+- Handle lifecycle interruptions.
+- Handle rapid front/rear camera switching.
+- Preserve Phase 04B thermal and storage protection.
+- Preserve recording finalization behavior.
+
+If a manual parameter causes session errors:
+
+1. Stop applying the invalid parameter.
+2. Restore safe automatic behavior.
+3. Keep recording stable where possible.
+4. Show a localized warning.
+5. Record the failure in the development changelog.
+
+---
+
+# 18. REQUIRED AUTOMATED TESTS
+
+Create appropriate focused tests.
+
+Suggested files:
+
+- VideoProCapabilityResolverUnitTest.kt
+- VideoProModelsUnitTest.kt
+- VideoProCaptureRequestUnitTest.kt
+- VideoProTelemetryUnitTest.kt
+- VideoProPreferencesUnitTest.kt
+- Phase04DMetadataCompatibilityTest.kt
+
+Test:
+
+### ISO
+- Hardware-supported ISO range
+- Unsupported manual ISO
+- Out-of-range clamping
+- AUTO reset
+- Unknown capability
+
+### Shutter
+- Exposure range mapping
+- FPS compatibility
+- Invalid shutter values
+- Safe fallback
+
+### Focus
+- Autofocus-supported camera
+- Fixed-focus camera
+- Manual focus range
+- Invalid focus values
+- AUTO reset
+
+### White Balance
+- Supported AWB presets
+- Unsupported presets
+- Manual Kelvin unavailable
+- Safe AUTO fallback
+
+### AE/AF Lock
+- Hardware-supported lock
+- Unsupported lock
+- Lock confirmation
+- Manual focus conflict
+- Camera switching
+
+### Telemetry
+- Requested vs confirmed separation
+- Null values
+- Invalid values
+- Throttling behavior
+- Unknown state
+
+### Regression
+
+Run:
+
+- CameraStudioUnitTest
+- CameraTeleprompterDecouplingUnitTest
+- PhotoModeUnitTest
+- PhotoProModeUnitTest
+- Phase04BVideoHardeningUnitTest
+- Phase04BMetadataAndMonitorRobolectricTest
+- Phase04CStabilizationAndMetadataRobolectricTest
+- DatabaseMigrationUnitTest
+- OfficialBrandIdentityUnitTest
+- GuestModeAndAuthGateUnitTest
+
+Run the full suite if environment and time permit.
+
+Report failures honestly.
+
+---
+
+# 19. STRICTLY OUT OF SCOPE
+
+Do not implement:
+
+- HDR video recording
+- 8K recording
+- 120/240 FPS
+- Slow motion
+- Multi-lens switching
+- Green screen
+- AI background removal
+- Panorama/360
+- News Broadcast Studio
+- Live streaming
+- MediaCodec recorder replacement
+- Custom audio/video muxing
+- Major UI redesign
+
+Do not implement a feature just to make the UI appear more professional.
+
+Actual hardware support takes priority over the number of available controls.
+
+---
+
+# 20. BUILD AND VERIFICATION
+
+Run:
+
+1. Kotlin compilation.
+2. Focused Phase 04D unit tests.
+3. Camera Studio regression tests.
+4. Teleprompter regression tests.
+5. Photo Mode and Photo Pro regression tests.
+6. Phase 04B regression tests.
+7. Phase 04C regression tests.
+8. Database migration tests.
+9. Full unit test suite if possible.
+10. Debug APK assembly.
+11. Android lint/static analysis where possible.
+
+Record exact commands and actual outcomes.
+
+Do not invent build success.
+
+Update:
+
+- PHASE_04D_PROGRESS.md
+- PHASE_04D_CHANGELOG.md
+- PHASE_04D_TEST_RESULTS.md
+
+After each successful checkpoint, update the resume document.
+
+---
+
+# 21. PHYSICAL DEVICE QA
+
+If no physical device or emulator is available, mark these NEEDS PHYSICAL DEVICE TEST.
+
+Verify:
+
+- Manual ISO affects actual recorded video.
+- Shutter speed affects actual recorded video.
+- Manual focus affects actual recorded video.
+- White balance affects actual recorded video.
+- AE lock works.
+- AF lock works.
+- AUTO mode restores automatic behavior.
+- Front/rear switching refreshes capabilities.
+- Stabilization continues to work.
+- Live telemetry reflects actual capture results.
+- UHD recording remains stable.
+- Phase 04B storage monitoring works.
+- Thermal warnings work.
+- Audio meter and mute still work.
+- Gallery export still works.
+- Teleprompter recording remains unchanged.
+- Photo Mode and Photo Pro remain unchanged.
+
+Never mark these checks complete without real device evidence.
+
+---
+
+# 22. FINAL IMPLEMENTATION REPORT
+
+Provide:
+
+1. Executive Summary
+2. Phase 04D Progress Summary
+3. Initial Architecture Audit
+4. CameraX/Camera2 API Compatibility Findings
+5. Files Created
+6. Files Modified
+7. Video Pro Architecture
+8. Manual ISO Implementation
+9. Manual Shutter Implementation
+10. Manual Focus Implementation
+11. White Balance Implementation
+12. AE/AF Lock Implementation
+13. Live Telemetry
+14. Preferences Isolation
+15. Metadata Compatibility
+16. Five-Language Localization
+17. Performance and Lifecycle Verification
+18. Regression Test Results
+19. Build and APK Results
+20. Known Limitations
+21. Physical Device QA
+22. Progress Checkpoint Location
+23. Exact Resume Point
+24. Recommended Next Phase
+
+Every task must have one of these statuses:
+
+- COMPLETE
+- PARTIALLY_COMPLETE
+- BLOCKED
+- NEEDS_PHYSICAL_DEVICE_TEST
+- NOT_IMPLEMENTED
+
+---
+
+# 23. FINAL DEVELOPMENT RULES
+
+This is an existing production Android application.
+
+Preserve working functionality.
+
+Do not rewrite stable architecture.
+
+Do not fake manual camera controls.
+
+Do not claim a setting is applied without reliable evidence.
+
+Do not modify Photo Mode, Photo Pro, Teleprompter Studio, Room V6, Firebase, application identity or official branding.
+
+Do not start Phase 04E.
+
+Do not silently skip difficult tasks.
+
+Do not leave the project without a saved progress checkpoint.
+
+If the coding limit approaches, save the checkpoint and provide the exact resume instructions.
+
+**The final goal is a genuinely hardware-aware Professional Video Studio, not merely a DSLR-looking interface.**
+
+**Begin with the read-only audit, establish the five progress documents, then implement Phase 04D incrementally. STOP and report the audit findings before making production source changes.**
