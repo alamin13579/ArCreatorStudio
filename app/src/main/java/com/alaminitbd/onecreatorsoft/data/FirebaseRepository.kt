@@ -124,6 +124,8 @@ object FirebaseRepository {
             val u = res.user ?: throw IllegalStateException("User is null after sign in")
             u.reload().await()
             if (!u.isEmailVerified) {
+                // Re-send the verification link when the user attempts to sign in again.
+                u.sendEmailVerification().await()
                 authInstance.signOut()
                 throw EmailVerificationRequiredException()
             }
