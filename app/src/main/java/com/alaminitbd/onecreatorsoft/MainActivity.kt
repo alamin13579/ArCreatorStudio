@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity() {
 
             var licenseStatus by remember { mutableStateOf(if (currentUser != null) "trial" else "guest") }
             var licensePlan by remember { mutableStateOf(if (currentUser != null) "trial" else "guest") }
+            var trialDaysRemaining by remember { mutableStateOf(0) }
             var isAuthLoading by remember { mutableStateOf(false) }
             var authErrorMessage by remember { mutableStateOf("") }
             var resetStatusMessage by remember { mutableStateOf("") }
@@ -289,9 +290,13 @@ class MainActivity : ComponentActivity() {
                         if (lic != null) {
                             licenseStatus = lic.status
                             licensePlan = lic.plan
+                            trialDaysRemaining = if (lic.plan == "trial" && lic.status == "trial") {
+                                FirebaseRepository.getTrialDaysRemaining(lic.trialStart)
+                            } else 0
                         } else {
                             licenseStatus = "trial"
                             licensePlan = "trial"
+                            trialDaysRemaining = 0
                         }
                         currentUser = user
                         hadAuthenticatedSession = true
@@ -358,6 +363,9 @@ class MainActivity : ComponentActivity() {
                             if (lic != null) {
                                 licenseStatus = lic.status
                                 licensePlan = lic.plan
+                                trialDaysRemaining = if (lic.plan == "trial" && lic.status == "trial") {
+                                    FirebaseRepository.getTrialDaysRemaining(lic.trialStart)
+                                } else 0
                             }
                         }
                     } else {
@@ -373,6 +381,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     licenseStatus = "guest"
                     licensePlan = "guest"
+                    trialDaysRemaining = 0
                 }
             }
 
@@ -444,7 +453,11 @@ class MainActivity : ComponentActivity() {
                     } else {
                         isAuthLoading = false
                         val ex = result.exceptionOrNull()
-                        authErrorMessage = ex?.localizedMessage ?: Strings.get(currentLang, "invalid_credentials")
+                        authErrorMessage = if (ex is FirebaseRepository.EmailVerificationRequiredException) {
+                            "Please verify your email using the link we sent before signing in."
+                        } else {
+                            ex?.localizedMessage ?: Strings.get(currentLang, "invalid_credentials")
+                        }
                     }
                 }
             }
@@ -458,7 +471,15 @@ class MainActivity : ComponentActivity() {
                     if (result.isSuccess) {
                         val user = result.getOrNull()
                         if (user != null) {
-                            setupAccountAndNavigate(user)
+                            FirebaseRepository.auth?.signOut()
+                            currentUser = null
+                            hadAuthenticatedSession = false
+                            isAuthLoading = false
+                            resetStatusMessage = "Verification email sent to ${user.email ?: email}. Open the link, then sign in."
+                            navController.navigate("login?tab=0") {
+                                popUpTo("home") { inclusive = false }
+                                launchSingleTop = true
+                            }
                         } else {
                             isAuthLoading = false
                             authErrorMessage = Strings.get(currentLang, "sign_in_error")
@@ -608,10 +629,9 @@ class MainActivity : ComponentActivity() {
                                     currentLang = currentLang,
                                     context = applicationContext,
                                     onSubscribed = {
-                                        licenseStatus = "active"
-                                        licensePlan = "premium"
-                                        navController.navigate("home") { popUpTo("paywall") { inclusive = true } }
+                                        // Reserved for a future verified Play Billing success callback.
                                     },
+                                    trialDaysRemaining = trialDaysRemaining,
                                     onBack = { navController.popBackStack() }
                                 )
                             }

@@ -40,6 +40,7 @@ fun PaywallScreen(
     currentLang: AppLanguage,
     context: Context,
     onSubscribed: () -> Unit,
+    trialDaysRemaining: Int = 0,
     onBack: (() -> Unit)? = null
 ) {
     var selectedPlan by remember { mutableStateOf("yearly") }
@@ -95,30 +96,31 @@ fun PaywallScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             // Trial status card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF131D31))
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.horizontalGradient(
-                            listOf(Color(0xFF00E5FF).copy(alpha = 0.5f), Color(0xFFD500F9).copy(alpha = 0.5f))
-                        ),
-                        shape = RoundedCornerShape(18.dp)
+            if (trialDaysRemaining > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF131D31))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.horizontalGradient(
+                                listOf(Color(0xFF00E5FF).copy(alpha = 0.5f), Color(0xFFD500F9).copy(alpha = 0.5f))
+                            ),
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                        .padding(vertical = 14.dp, horizontal = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = Strings.get(currentLang, "trial_days_left").replace("{days}", trialDaysRemaining.coerceIn(0, 7).toString()),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFE2E8F0)
                     )
-                    .padding(vertical = 14.dp, horizontal = 20.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = Strings.get(currentLang, "trial_days_left").replace("{days}", "5"),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFFE2E8F0)
-                )
+                }
+                Spacer(modifier = Modifier.height(24.dp))
             }
-
-            Spacer(modifier = Modifier.height(24.dp))
 
             // Plan 1: 1 Month
             val is1MonthSelected = selectedPlan == "monthly"
@@ -403,7 +405,6 @@ fun PaywallScreen(
                         BillingService.subscribe(context, selectedPlan) { msg ->
                             statusMessage = msg
                         }
-                        onSubscribed()
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -437,7 +438,7 @@ fun PaywallScreen(
                     fontSize = 13.sp,
                     color = Color(0xFF94A3B8),
                     modifier = Modifier.clickable {
-                        statusMessage = "Purchases restored successfully."
+                        statusMessage = "Purchase restoration is unavailable until Google Play Billing is configured. No access was changed."
                     }
                 )
                 Text(
