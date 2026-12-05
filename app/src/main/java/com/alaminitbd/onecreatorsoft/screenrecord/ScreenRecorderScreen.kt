@@ -317,10 +317,6 @@ fun ScreenRecorderScreen(
     }
 
     fun startScreenRecordingFlow() {
-        if (!com.alaminitbd.onecreatorsoft.auth.AuthGateManager.isAuthenticated()) {
-            Toast.makeText(context, Strings.get(currentLang, "login_required"), Toast.LENGTH_LONG).show()
-            return
-        }
         val selectedAvail = ScreenRecorderCapabilityHelper.evaluateAudioModeAvailability(
             mode = savedSettings.audioMode,
             sdkInt = Build.VERSION.SDK_INT,

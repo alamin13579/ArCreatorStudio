@@ -1,5 +1,6 @@
 package com.alaminitbd.onecreatorsoft.ui.lyrics
 
+import com.alaminitbd.onecreatorsoft.auth.AuthGateManager
 import com.alaminitbd.onecreatorsoft.data.FirebaseRepository
 import com.alaminitbd.onecreatorsoft.data.LyricsDao
 import com.alaminitbd.onecreatorsoft.data.LyricsDocumentAggregate
@@ -82,7 +83,7 @@ interface CloudLyricsRemoteGateway {
 }
 
 class FirestoreLyricsRemoteGateway : CloudLyricsRemoteGateway {
-    override fun currentAuthenticatedUid(): String? = FirebaseRepository.auth?.currentUser?.uid
+    override fun currentAuthenticatedUid(): String? = AuthGateManager.requireAuthenticatedUid().getOrNull()
 
     override suspend fun fetchDocument(uid: String, docId: String): CloudLyricsPayload? {
         val db = FirebaseRepository.firestore ?: return null

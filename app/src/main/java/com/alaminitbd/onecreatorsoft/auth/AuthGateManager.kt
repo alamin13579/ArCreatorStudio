@@ -20,11 +20,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alaminitbd.onecreatorsoft.data.FirebaseRepository
@@ -67,21 +70,30 @@ data class PendingAuthAction(
 
 sealed class AuthGateDecision {
     data object Allowed : AuthGateDecision()
-    data class Blocked(val pendingAction: PendingAuthAction, val isSessionExpired: Boolean = false) : AuthGateDecision()
+    data class Blocked(
+        val pendingAction: PendingAuthAction,
+        val isSessionExpired: Boolean = false,
+        val requiresEmailVerification: Boolean = false
+    ) : AuthGateDecision()
 }
 
 class AuthRequiredException(message: String = "Authentication required") : SecurityException(message)
 
 object AuthGateManager {
 
-    /**
-     * Authoritative session provider backed by Firebase Auth.
-     * Injectable in unit tests to simulate guest, authenticated, or expired sessions without fake Firebase users.
-     */
-    @Volatile
-    internal var sessionProvider: () -> Boolean = {
+    private val defaultSessionProvider: () -> Boolean = {
         FirebaseRepository.auth?.currentUser != null
     }
+
+    /**
+     * Authoritative session provider backed by Firebase Auth.
+     * Injectable in unit tests to simulate guest, authenticated, unverified, or expired sessions.
+     */
+    @Volatile
+    internal var sessionProvider: () -> Boolean = defaultSessionProvider
+
+    @Volatile
+    internal var emailVerifiedProvider: (() -> Boolean)? = null
 
     @Volatile
     internal var uidProvider: () -> String? = {
@@ -89,11 +101,12 @@ object AuthGateManager {
     }
 
     fun resetDefaultProviders() {
-        sessionProvider = { FirebaseRepository.auth?.currentUser != null }
+        sessionProvider = defaultSessionProvider
+        emailVerifiedProvider = null
         uidProvider = { FirebaseRepository.auth?.currentUser?.uid }
     }
 
-    fun isAuthenticated(): Boolean {
+    fun hasSignedInSession(): Boolean {
         return try {
             sessionProvider()
         } catch (_: Throwable) {
@@ -101,7 +114,37 @@ object AuthGateManager {
         }
     }
 
+    fun isEmailVerified(): Boolean {
+        val customVerifier = emailVerifiedProvider
+        if (customVerifier != null) {
+            return try {
+                customVerifier()
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        if (sessionProvider === defaultSessionProvider) {
+            return try {
+                FirebaseRepository.auth?.currentUser?.isEmailVerified == true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        return hasSignedInSession()
+    }
+
+    fun isAuthenticated(): Boolean {
+        return hasSignedInSession() && isEmailVerified()
+    }
+
+    fun isUnverifiedSignedIn(): Boolean {
+        return hasSignedInSession() && !isEmailVerified()
+    }
+
     fun requireAuthenticatedUid(): Result<String> {
+        if (isUnverifiedSignedIn()) {
+            return Result.failure(EmailNotVerifiedException("Email verification required before continuing."))
+        }
         if (!isAuthenticated()) {
             return Result.failure(AuthRequiredException("Sign in required to perform this action."))
         }
@@ -128,6 +171,11 @@ object AuthGateManager {
         return noQuery.substringBefore("/").ifBlank { "home" }
     }
 
+    /**
+     * Public routes preserve Guest Home and basic offline Photo Editing, Video Editing,
+     * and Camera/Recording experiences without forcing login.
+     * Cloud account, AI generation, subscription/paywall, project workspace sync, and AR remain PROTECTED.
+     */
     fun classifyRoute(route: String): RouteAccess {
         return when (normalizeRoutePattern(route)) {
             "home",
@@ -137,11 +185,34 @@ object AuthGateManager {
             "login",
             "register",
             "password_recovery",
+            "email_verification",
             "settings",
             "profile",
             "feature_discovery",
             "coming_soon",
-            "language_picker" -> RouteAccess.PUBLIC
+            "language_picker",
+            // Basic offline Camera / Recording / Teleprompter / Audio capture & editing
+            "camera_studio",
+            "screen_recorder",
+            "audio_studio",
+            "audio_studio_workspace",
+            "microphone_test",
+            "lyrics_vocal_studio",
+            "script_library",
+            "smart_prompter",
+            // Basic offline Video Editing
+            "video_editor",
+            "video_compressor",
+            "audio_extractor",
+            // Basic offline Photo / Design Editing & Offline Utilities
+            "image_tools",
+            "image_mockup",
+            "thumbnail_studio",
+            "graphics_studio",
+            "print_studio",
+            "script_formatter",
+            "qr_code",
+            "qr_scanner" -> RouteAccess.PUBLIC
             else -> RouteAccess.PROTECTED
         }
     }
@@ -158,13 +229,15 @@ object AuthGateManager {
         if (isAuthenticated()) {
             return AuthGateDecision.Allowed
         }
+        val unverified = isUnverifiedSignedIn()
         return AuthGateDecision.Blocked(
             pendingAction = PendingAuthAction(
                 targetRoute = targetRoute,
                 actionLabel = actionLabel,
                 operation = operation
             ),
-            isSessionExpired = hadPriorSession
+            isSessionExpired = if (unverified) false else hadPriorSession,
+            requiresEmailVerification = unverified
         )
     }
 
@@ -177,13 +250,15 @@ object AuthGateManager {
         if (isAuthenticated()) {
             return AuthGateDecision.Allowed
         }
+        val unverified = isUnverifiedSignedIn()
         return AuthGateDecision.Blocked(
             pendingAction = PendingAuthAction(
                 targetRoute = targetRoute,
                 actionLabel = actionLabel,
                 operation = operation
             ),
-            isSessionExpired = hadPriorSession
+            isSessionExpired = if (unverified) false else hadPriorSession,
+            requiresEmailVerification = unverified
         )
     }
 
@@ -241,94 +316,97 @@ fun AuthRequiredDialog(
     onSignUpClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF131D31),
-        icon = {
-            Icon(
-                imageVector = Icons.Default.Lock,
-                contentDescription = Strings.get(currentLang, "login_required"),
-                tint = Color(0xFF38BDF8),
-                modifier = Modifier.size(32.dp)
-            )
-        },
-        title = {
-            Text(
-                text = if (isSessionExpired) {
-                    Strings.get(currentLang, "session_expired")
-                } else {
-                    Strings.get(currentLang, "login_required")
-                },
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 18.sp
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = Strings.get(currentLang, "sign_in_to_continue"),
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 14.sp
+    val dir = if (currentLang.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    CompositionLocalProvider(LocalLayoutDirection provides dir) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = Color(0xFF131D31),
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = Strings.get(currentLang, "login_required"),
+                    tint = Color(0xFF38BDF8),
+                    modifier = Modifier.size(32.dp)
                 )
-                if (actionLabel.isNotBlank()) {
+            },
+            title = {
+                Text(
+                    text = if (isSessionExpired) {
+                        Strings.get(currentLang, "session_expired")
+                    } else {
+                        Strings.get(currentLang, "login_required")
+                    },
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = actionLabel,
-                        color = Color(0xFF38BDF8),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
+                        text = Strings.get(currentLang, "sign_in_to_continue"),
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 14.sp
                     )
+                    if (actionLabel.isNotBlank()) {
+                        Text(
+                            text = actionLabel,
+                            color = Color(0xFF38BDF8),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
-            }
-        },
-        confirmButton = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = onSignUpClick,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("auth_dialog_signup_button")
+            },
+            confirmButton = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = Strings.get(currentLang, "sign_up"),
-                        color = Color(0xFF38BDF8),
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
+                    OutlinedButton(
+                        onClick = onSignUpClick,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("auth_dialog_signup_button")
+                    ) {
+                        Text(
+                            text = Strings.get(currentLang, "sign_up"),
+                            color = Color(0xFF38BDF8),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    Button(
+                        onClick = onLoginClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("auth_dialog_login_button")
+                    ) {
+                        Text(
+                            text = Strings.get(currentLang, "login"),
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
                 }
-                Button(
-                    onClick = onLoginClick,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
-                    shape = RoundedCornerShape(12.dp),
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismiss,
                     modifier = Modifier
-                        .weight(1f)
                         .height(48.dp)
-                        .testTag("auth_dialog_login_button")
+                        .testTag("auth_dialog_cancel_button")
                 ) {
-                    Text(
-                        text = Strings.get(currentLang, "login"),
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
+                    Text(Strings.get(currentLang, "cancel"), color = Color(0xFF94A3B8))
                 }
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .height(48.dp)
-                    .testTag("auth_dialog_cancel_button")
-            ) {
-                Text(Strings.get(currentLang, "cancel"), color = Color(0xFF94A3B8))
-            }
-        }
-    )
+        )
+    }
 }

@@ -391,10 +391,6 @@ fun CameraStudioScreen(
     }
 
     fun startRecordingFlow() {
-        if (!com.alaminitbd.onecreatorsoft.auth.AuthGateManager.isAuthenticated()) {
-            Toast.makeText(context, Strings.get(currentLang, "login_required"), Toast.LENGTH_LONG).show()
-            return
-        }
         if (isCountingDown || recordingState != RecordingState.IDLE) return
 
         countdownJob = scope.launch {
@@ -437,10 +433,6 @@ fun CameraStudioScreen(
     }
 
     fun startPhotoCaptureFlow() {
-        if (!com.alaminitbd.onecreatorsoft.auth.AuthGateManager.isAuthenticated()) {
-            Toast.makeText(context, Strings.get(currentLang, "login_required"), Toast.LENGTH_LONG).show()
-            return
-        }
         if (isCountingDown) {
             countdownJob?.cancel()
             countdownJob = null

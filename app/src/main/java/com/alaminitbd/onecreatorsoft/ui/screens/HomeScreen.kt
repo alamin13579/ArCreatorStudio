@@ -84,6 +84,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.alaminitbd.onecreatorsoft.auth.AuthGateManager
+import com.alaminitbd.onecreatorsoft.auth.RouteAccess
 import com.alaminitbd.onecreatorsoft.data.AppDatabase
 import com.alaminitbd.onecreatorsoft.data.ProjectEntity
 import com.alaminitbd.onecreatorsoft.data.ScriptEntity
@@ -243,10 +245,14 @@ fun HomeScreen(
     val handleQuickAction: (String, String) -> Unit = { routeOrTool, label ->
         if (routeOrTool == "projects") {
             onOpenProjects()
-        } else if (isAuthenticated) {
-            onNavigateToTool(routeOrTool, 1)
         } else {
-            onRequireAuthForAction(routeOrTool, label)
+            val targetRoute = AuthGateManager.mapToolIdToRoute(routeOrTool)
+            val isPublicTool = AuthGateManager.classifyRoute(targetRoute) == RouteAccess.PUBLIC
+            if (isAuthenticated || isPublicTool) {
+                onNavigateToTool(routeOrTool, 1)
+            } else {
+                onRequireAuthForAction(routeOrTool, label)
+            }
         }
     }
 
@@ -305,7 +311,10 @@ fun HomeScreen(
                                 onExploreTools = { openToolsWithFilter(null) },
                                 onViewCategory = { cat -> openToolsWithFilter(cat) },
                                 onToolClick = { tool ->
-                                    if (!isAuthenticated) onDiscoverTool(tool.id)
+                                    val isPublicTool = AuthGateManager.classifyRoute(
+                                        AuthGateManager.mapToolIdToRoute(tool.id)
+                                    ) == RouteAccess.PUBLIC
+                                    if (!isAuthenticated && !isPublicTool) onDiscoverTool(tool.id)
                                     else onNavigateToTool(tool.id, if (tool.isSoon) 2 else 1)
                                 },
                                 onQuickAction = handleQuickAction,
@@ -369,7 +378,10 @@ fun HomeScreen(
                                 onExploreTools = { openToolsWithFilter(null) },
                                 onViewCategory = { cat -> openToolsWithFilter(cat) },
                                 onToolClick = { tool ->
-                                    if (!isAuthenticated) onDiscoverTool(tool.id)
+                                    val isPublicTool = AuthGateManager.classifyRoute(
+                                        AuthGateManager.mapToolIdToRoute(tool.id)
+                                    ) == RouteAccess.PUBLIC
+                                    if (!isAuthenticated && !isPublicTool) onDiscoverTool(tool.id)
                                     else onNavigateToTool(tool.id, if (tool.isSoon) 2 else 1)
                                 },
                                 onQuickAction = handleQuickAction,

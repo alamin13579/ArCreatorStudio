@@ -160,10 +160,6 @@ fun ScriptFormatterScreen(
     }
 
     fun saveFormattedCopyToLibrary(result: FormattedScriptResult) {
-        if (!com.alaminitbd.onecreatorsoft.auth.AuthGateManager.isAuthenticated()) {
-            Toast.makeText(context, Strings.get(currentLang, "login_required"), Toast.LENGTH_SHORT).show()
-            return
-        }
         scope.launch {
             val newEntity = ScriptFormatterEngine.buildNewFormattedScriptEntity(
                 originalTitle = sourceTitle,
@@ -178,10 +174,6 @@ fun ScriptFormatterScreen(
     }
 
     fun exportFormattedFile(result: FormattedScriptResult, asPdf: Boolean) {
-        if (!com.alaminitbd.onecreatorsoft.auth.AuthGateManager.isAuthenticated()) {
-            Toast.makeText(context, Strings.get(currentLang, "login_required"), Toast.LENGTH_SHORT).show()
-            return
-        }
         scope.launch {
             val exportEntity = ScriptFormatterEngine.buildNewFormattedScriptEntity(
                 originalTitle = sourceTitle,

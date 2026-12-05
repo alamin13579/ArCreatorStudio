@@ -1,9 +1,9 @@
 {
   "rules": {
     "presence": {
-      ".read": "auth != null",
+      ".read": "auth != null && auth.token.email_verified === true",
       "$uid": {
-        ".write": "auth != null && auth.uid === $uid"
+        ".write": "auth != null && auth.token.email_verified === true && auth.uid === $uid"
       }
     }
   }

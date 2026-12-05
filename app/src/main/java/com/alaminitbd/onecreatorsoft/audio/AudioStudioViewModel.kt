@@ -145,10 +145,6 @@ class AudioStudioViewModel(
     // --- RECORDING OPERATIONS ---
 
     fun startRecording(config: AudioRecordingConfig? = null) {
-        if (!com.alaminitbd.onecreatorsoft.auth.AuthGateManager.isAuthenticated()) {
-            _state.update { it.copy(errorMessage = "Authentication required to record audio.") }
-            return
-        }
         val selectedDev = _state.value.selectedInputDevice ?: deviceManager.selectedDevice.value
         val desiredChannels = config?.channelCount ?: _state.value.activePreset?.defaultChannelCount ?: 1
         val resolvedFormat = com.alaminitbd.onecreatorsoft.audio.hardware.AudioInputRouter.resolveRecordingFormat(
@@ -948,11 +944,6 @@ class AudioStudioViewModel(
     // --- EXPORT ---
 
     fun exportAudio(config: AudioExportConfig, onComplete: (File?) -> Unit) {
-        if (!com.alaminitbd.onecreatorsoft.auth.AuthGateManager.isAuthenticated()) {
-            _state.update { it.copy(isExporting = false, errorMessage = "Authentication required to export audio.") }
-            onComplete(null)
-            return
-        }
         viewModelScope.launch {
             _state.update { it.copy(isExporting = true, exportProgress = 0f, exportStatusMessage = "Starting audio mix render...") }
             val file = renderEngine.renderMix(

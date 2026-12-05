@@ -12,7 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DateRange
@@ -25,8 +25,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alaminitbd.onecreatorsoft.i18n.AppLanguage
@@ -39,84 +42,100 @@ import com.alaminitbd.onecreatorsoft.ui.theme.*
 fun PaywallScreen(
     currentLang: AppLanguage,
     context: Context,
-    onSubscribed: () -> Unit,
+    licenseStatus: String = "trial",
+    licensePlan: String = "trial",
+    trialDaysRemaining: Int = 0,
+    onRefreshEntitlement: () -> Unit = {},
     onBack: (() -> Unit)? = null
 ) {
     var selectedPlan by remember { mutableStateOf("yearly") }
     var statusMessage by remember { mutableStateOf("") }
     val scrollState = rememberScrollState()
+    val dir = if (currentLang.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BackgroundDark)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Column(
+    val statusBannerText = when {
+        licenseStatus == "active" || licensePlan == "premium" -> Strings.get(currentLang, "premium")
+        licenseStatus == "expired" -> Strings.get(currentLang, "expired")
+        trialDaysRemaining > 0 -> Strings.get(currentLang, "trial_days_left")
+            .replace("{days}", Strings.formatNumber(currentLang, trialDaysRemaining))
+        else -> Strings.get(currentLang, "trial_active")
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides dir) {
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .background(BackgroundDark)
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            // Header with optional back button
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                if (onBack != null) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
-                }
-                Text(
-                    text = Strings.get(currentLang, "paywall_title"),
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            AppLogo(
-                size = 64.dp,
-                contentDescription = Strings.get(currentLang, "app_name")
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Trial status card
-            Box(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFF131D31))
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.horizontalGradient(
-                            listOf(Color(0xFF00E5FF).copy(alpha = 0.5f), Color(0xFFD500F9).copy(alpha = 0.5f))
-                        ),
-                        shape = RoundedCornerShape(18.dp)
-                    )
-                    .padding(vertical = 14.dp, horizontal = 20.dp),
-                contentAlignment = Alignment.Center
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = Strings.get(currentLang, "trial_days_left").replace("{days}", "5"),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFFE2E8F0)
+                // Header with optional back button
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .testTag("paywall_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = Strings.get(currentLang, "back"),
+                                tint = Color.White
+                            )
+                        }
+                    }
+                    Text(
+                        text = Strings.get(currentLang, "paywall_title"),
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                AppLogo(
+                    size = 64.dp,
+                    contentDescription = Strings.get(currentLang, "app_name")
                 )
-            }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Trial / License status card (backed strictly by server license state)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF131D31))
+                        .border(
+                            width = 1.dp,
+                            brush = Brush.horizontalGradient(
+                                listOf(Color(0xFF00E5FF).copy(alpha = 0.5f), Color(0xFFD500F9).copy(alpha = 0.5f))
+                            ),
+                            shape = RoundedCornerShape(18.dp)
+                        )
+                        .padding(vertical = 14.dp, horizontal = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = statusBannerText,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFE2E8F0),
+                        modifier = Modifier.testTag("paywall_status_banner")
+                    )
+                }
 
             Spacer(modifier = Modifier.height(24.dp))
 
@@ -386,7 +405,7 @@ fun PaywallScreen(
 
             Spacer(modifier = Modifier.height(32.dp))
 
-            // Gradient Subscribe Button
+            // Gradient Subscribe Button (never self-grants local premium without verified billing)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -400,11 +419,12 @@ fun PaywallScreen(
                     .clip(RoundedCornerShape(28.dp))
                     .background(Brush.horizontalGradient(SubscribeGradient))
                     .clickable {
-                        BillingService.subscribe(context, selectedPlan) { msg ->
-                            statusMessage = msg
+                        BillingService.subscribe(context, selectedPlan) { _ ->
+                            statusMessage = Strings.get(currentLang, "paywall_billing_unavailable")
                         }
-                        onSubscribed()
-                    },
+                        onRefreshEntitlement()
+                    }
+                    .testTag("paywall_subscribe_button"),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -421,7 +441,8 @@ fun PaywallScreen(
                     text = statusMessage,
                     fontSize = 13.sp,
                     color = Color(0xFF38BDF8),
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("paywall_status_message")
                 )
             }
 
@@ -436,9 +457,12 @@ fun PaywallScreen(
                     text = Strings.get(currentLang, "restore_purchases"),
                     fontSize = 13.sp,
                     color = Color(0xFF94A3B8),
-                    modifier = Modifier.clickable {
-                        statusMessage = "Purchases restored successfully."
-                    }
+                    modifier = Modifier
+                        .clickable {
+                            statusMessage = Strings.get(currentLang, "paywall_restore_unavailable")
+                            onRefreshEntitlement()
+                        }
+                        .testTag("paywall_restore_button")
                 )
                 Text(
                     text = Strings.get(currentLang, "terms_of_service"),
@@ -474,6 +498,7 @@ fun PaywallScreen(
                 textAlign = TextAlign.Center,
                 lineHeight = 15.sp
             )
+            }
         }
     }
 }

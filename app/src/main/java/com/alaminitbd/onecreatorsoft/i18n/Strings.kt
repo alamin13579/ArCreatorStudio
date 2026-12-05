@@ -1318,7 +1318,28 @@ object Strings {
             "video_pro_hud_stab" to "স্ট্যাব",
             "video_pro_min_focus_label" to "সর্বনিম্ন ফোকাস",
             "video_pro_infinity_label" to "অসীম",
-            "video_pro_near_label" to "কাছের"
+            "video_pro_near_label" to "কাছের",
+            "email_verification_title" to "আপনার ইমেইল যাচাই করুন",
+            "email_verification_desc" to "আমরা {email} ঠিকানায় একটি যাচাইকরণ লিংক পাঠিয়েছি। লিংকটি খুলে তারপর যাচাইকরণ নিশ্চিত করুন।",
+            "email_verification_required" to "অ্যাকাউন্ট, ক্লাউড এবং প্রো ফিচার ব্যবহারের আগে ইমেইল যাচাই করা আবশ্যক।",
+            "email_verification_sent" to "যাচাইকরণ ইমেইল পাঠানো হয়েছে। আপনার ইনবক্স বা স্প্যাম ফোল্ডার দেখুন।",
+            "resend_verification_email" to "যাচাইকরণ ইমেইল পুনরায় পাঠান",
+            "resend_cooldown_format" to "{seconds} সেকেন্ড পর আবার পাঠান",
+            "check_verification_status" to "যাচাই করেছি, চালিয়ে যান",
+            "still_not_verified" to "ইমেইল এখনো যাচাই হয়নি। ইনবক্সের লিংকে ট্যাপ করে আবার পরীক্ষা করুন।",
+            "email_verified_success" to "ইমেইল সফলভাবে যাচাই হয়েছে!",
+            "verification_send_failed" to "যাচাইকরণ ইমেইল পাঠানো যায়নি। কিছুক্ষণ পর আবার চেষ্টা করুন।",
+            "invalid_email_format" to "সঠিক ইমেইল ঠিকানা লিখুন।",
+            "password_reset_neutral_sent" to "এই ইমেইল ঠিকানায় কোনো অ্যাকাউন্ট থাকলে পাসওয়ার্ড রিসেট লিংক পাঠানো হয়েছে।",
+            "password_reset_failed" to "পাসওয়ার্ড রিসেট অনুরোধ সম্পন্ন করা যায়নি। আবার চেষ্টা করুন।",
+            "network_error_retry" to "নেটওয়ার্ক ত্রুটি। ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।",
+            "rate_limit_error" to "অতিরিক্ত অনুরোধ পাঠানো হয়েছে। অনুগ্রহ করে কিছুক্ষণ অপেক্ষা করে আবার চেষ্টা করুন।",
+            "email_already_in_use" to "এই ইমেইলে আগে থেকেই একটি অ্যাকাউন্ট রয়েছে। অনুগ্রহ করে সাইন ইন করুন।",
+            "switch_account" to "অ্যাকাউন্ট পরিবর্তন করুন",
+            "unverified_account_badge" to "ইমেইল যাচাই বাকি",
+            "verify_email_to_unlock" to "অ্যাকাউন্ট ও প্রিমিয়াম অ্যাক্সেস আনলক করতে ইমেইল যাচাই করুন।",
+            "paywall_billing_unavailable" to "গুগল প্লে বিলিং যাচাইকরণ এখনো সংযুক্ত নয়। যাচাইকৃত সার্ভার রসিদ ছাড়া প্রিমিয়াম চালু করা যাবে না।",
+            "paywall_restore_unavailable" to "কেনাকাটা পুনরুদ্ধার সার্ভারের সাথে গুগল প্লে বিলিং যাচাইকরণের ওপর নির্ভরশীল।"
     )
 
     private fun englishTranslations(): Map<String, String> = mapOf(
@@ -2622,7 +2643,28 @@ object Strings {
             "video_pro_hud_stab" to "STAB",
             "video_pro_min_focus_label" to "Min focus",
             "video_pro_infinity_label" to "Infinity",
-            "video_pro_near_label" to "Near"
+            "video_pro_near_label" to "Near",
+            "email_verification_title" to "Verify your email",
+            "email_verification_desc" to "We sent a verification link to {email}. Open the link in your inbox, then tap Continue.",
+            "email_verification_required" to "Email verification is required before accessing account, cloud, or premium features.",
+            "email_verification_sent" to "Verification email sent. Please check your inbox and spam folder.",
+            "resend_verification_email" to "Resend verification email",
+            "resend_cooldown_format" to "Resend available in {seconds}s",
+            "check_verification_status" to "I've verified, continue",
+            "still_not_verified" to "Your email is not verified yet. Please tap the verification link in your email first.",
+            "email_verified_success" to "Email verified successfully!",
+            "verification_send_failed" to "Could not send verification email right now. Please try again shortly.",
+            "invalid_email_format" to "Please enter a valid email address.",
+            "password_reset_neutral_sent" to "If an account exists for that email address, a password reset link has been sent.",
+            "password_reset_failed" to "Could not process password reset right now. Please try again.",
+            "network_error_retry" to "Network error. Please check your connection and try again.",
+            "rate_limit_error" to "Too many attempts. Please wait a moment before trying again.",
+            "email_already_in_use" to "An account with this email already exists. Please sign in instead.",
+            "switch_account" to "Switch account",
+            "unverified_account_badge" to "Verification Pending",
+            "verify_email_to_unlock" to "Verify your email address to unlock account and premium features.",
+            "paywall_billing_unavailable" to "Google Play Billing verification is not yet connected. Premium cannot be unlocked without server-verified entitlement.",
+            "paywall_restore_unavailable" to "Purchase restoration requires verified Google Play Billing integration."
     )
 
     private fun hindiTranslations(): Map<String, String> = mapOf(
@@ -3925,7 +3967,28 @@ object Strings {
             "video_pro_hud_stab" to "स्टेब",
             "video_pro_min_focus_label" to "न्यूनतम फ़ोकस",
             "video_pro_infinity_label" to "अनंत",
-            "video_pro_near_label" to "नज़दीक"
+            "video_pro_near_label" to "नज़दीक",
+            "email_verification_title" to "अपना ईमेल सत्यापित करें",
+            "email_verification_desc" to "हमने {email} पर एक सत्यापन लिंक भेजा है। इनबॉक्स में लिंक खोलें और फिर जारी रखें दबाएँ।",
+            "email_verification_required" to "खाता, क्लाउड और प्रीमियम सुविधाओं के उपयोग से पहले ईमेल सत्यापन आवश्यक है।",
+            "email_verification_sent" to "सत्यापन ईमेल भेजा गया। कृपया अपना इनबॉक्स और स्पैम फ़ोल्डर देखें।",
+            "resend_verification_email" to "सत्यापन ईमेल पुनः भेजें",
+            "resend_cooldown_format" to "{seconds} सेकंड में पुनः भेजें",
+            "check_verification_status" to "मैंने सत्यापित कर लिया है, जारी रखें",
+            "still_not_verified" to "आपका ईमेल अभी सत्यापित नहीं हुआ है। कृपया पहले ईमेल में दिए गए लिंक पर क्लिक करें।",
+            "email_verified_success" to "ईमेल सफलतापूर्वक सत्यापित हो गया!",
+            "verification_send_failed" to "सत्यापन ईमेल नहीं भेजा जा सका। कृपया थोड़ी देर बाद पुनः प्रयास करें।",
+            "invalid_email_format" to "कृपया एक मान्य ईमेल पता दर्ज करें।",
+            "password_reset_neutral_sent" to "यदि इस ईमेल पते से कोई खाता मौजूद है, तो पासवर्ड रीसेट लिंक भेज दिया गया है।",
+            "password_reset_failed" to "पासवर्ड रीसेट अनुरोध पूरा नहीं हो सका। कृपया पुनः प्रयास करें।",
+            "network_error_retry" to "नेटवर्क त्रुटि। कृपया अपना इंटरनेट कनेक्शन जांचें और पुनः प्रयास करें।",
+            "rate_limit_error" to "बहुत अधिक प्रयास। कृपया कुछ क्षण प्रतीक्षा करें और पुनः प्रयास करें।",
+            "email_already_in_use" to "इस ईमेल के साथ पहले से एक खाता मौजूद है। कृपया साइन इन करें।",
+            "switch_account" to "खाता बदलें",
+            "unverified_account_badge" to "सत्यापन लंबित",
+            "verify_email_to_unlock" to "खाता और प्रीमियम सुविधाएँ अनलॉक करने के लिए अपना ईमेल सत्यापित करें।",
+            "paywall_billing_unavailable" to "Google Play बिलिंग सत्यापन अभी जुड़ा नहीं है। सत्यापित अधिकार के बिना प्रीमियम अनलॉक नहीं किया जा सकता।",
+            "paywall_restore_unavailable" to "खरीदारी पुनर्स्थापित करने के लिए सत्यापित Google Play बिलिंग एकीकरण आवश्यक है।"
     )
 
     private fun arabicTranslations(): Map<String, String> = mapOf(
@@ -5228,7 +5291,28 @@ object Strings {
             "video_pro_hud_stab" to "تثبيت",
             "video_pro_min_focus_label" to "أدنى تركيز",
             "video_pro_infinity_label" to "لانهائي",
-            "video_pro_near_label" to "قريب"
+            "video_pro_near_label" to "قريب",
+            "email_verification_title" to "تحقق من بريدك الإلكتروني",
+            "email_verification_desc" to "أرسلنا رابط التحقق إلى {email}. افتح الرابط في بريدك ثم اضغط على متابعة.",
+            "email_verification_required" to "مطلوب التحقق من البريد الإلكتروني قبل الوصول إلى الحساب والسحابة والمزايا المدفوعة.",
+            "email_verification_sent" to "تم إرسال بريد التحقق. يرجى مراجعة البريد الوارد والرسائل غير المرغوب فيها.",
+            "resend_verification_email" to "إعادة إرسال بريد التحقق",
+            "resend_cooldown_format" to "إعادة الإرسال متاحة خلال {seconds} ث",
+            "check_verification_status" to "لقد تحققت، متابعة",
+            "still_not_verified" to "لم يتم التحقق من بريدك الإلكتروني بعد. يرجى فتح رابط التحقق أولاً.",
+            "email_verified_success" to "تم التحقق من البريد الإلكتروني بنجاح!",
+            "verification_send_failed" to "تعذر إرسال بريد التحقق حالياً. يرجى المحاولة مرة أخرى لاحقاً.",
+            "invalid_email_format" to "يرجى إدخال عنوان بريد إلكتروني صالح.",
+            "password_reset_neutral_sent" to "إذا كان هناك حساب مرتبط بهذا البريد الإلكتروني، فقد تم إرسال رابط إعادة تعيين كلمة المرور.",
+            "password_reset_failed" to "تعذر إتمام طلب إعادة تعيين كلمة المرور. يرجى المحاولة مرة أخرى.",
+            "network_error_retry" to "خطأ في الشبكة. يرجى التحقق من الاتصال والمحاولة مرة أخرى.",
+            "rate_limit_error" to "محاولات كثيرة جداً. يرجى الانتظار قليلاً قبل المحاولة مجدداً.",
+            "email_already_in_use" to "يوجد حساب مسجل بهذا البريد الإلكتروني بالفعل. يرجى تسجيل الدخول.",
+            "switch_account" to "تبديل الحساب",
+            "unverified_account_badge" to "بانتظار التحقق",
+            "verify_email_to_unlock" to "تحقق من بريدك الإلكتروني لفتح ميزات الحساب والاشتراك.",
+            "paywall_billing_unavailable" to "التحقق من فواتير Google Play غير متصل بعد. لا يمكن تفعيل الاشتراك بدون تحقق خادمي.",
+            "paywall_restore_unavailable" to "تتطلب استعادة المشتريات تكاملاً متحققاً مع فواتير Google Play."
     )
 
     private fun urduTranslations(): Map<String, String> = mapOf(
@@ -6531,7 +6615,28 @@ object Strings {
             "video_pro_hud_stab" to "اسٹیب",
             "video_pro_min_focus_label" to "کم از کم فوکس",
             "video_pro_infinity_label" to "لامحدود",
-            "video_pro_near_label" to "قریب"
+            "video_pro_near_label" to "قریب",
+            "email_verification_title" to "اپنے ای میل کی تصدیق کریں",
+            "email_verification_desc" to "ہم نے {email} پر تصدیقی لنک بھیجا ہے۔ اپنے ان باکس میں لنک کھولیں اور پھر جاری رکھیں دبائیں۔",
+            "email_verification_required" to "اکاؤنٹ، کلاؤڈ اور پریمیم فیچرز سے پہلے ای میل کی تصدیق لازمی ہے۔",
+            "email_verification_sent" to "تصدیقی ای میل بھیج دی گئی ہے۔ براہ کرم اپنا ان باکس اور اسپیم فولڈر چیک کریں۔",
+            "resend_verification_email" to "تصدیقی ای میل دوبارہ بھیجیں",
+            "resend_cooldown_format" to "{seconds} سیکنڈ میں دوبارہ بھیجیں",
+            "check_verification_status" to "تصدیق مکمل ہے، جاری رکھیں",
+            "still_not_verified" to "آپ کے ای میل کی تصدیق ابھی نہیں ہوئی۔ براہ کرم پہلے ای میل میں موجود لنک کھولیں۔",
+            "email_verified_success" to "ای میل کی تصدیق کامیابی سے مکمل ہو گئی!",
+            "verification_send_failed" to "اس وقت تصدیقی ای میل نہیں بھیجی جا سکی۔ براہ کرم تھوڑی دیر بعد کوشش کریں۔",
+            "invalid_email_format" to "براہ کرم درست ای میل پتہ درج کریں۔",
+            "password_reset_neutral_sent" to "اگر اس ای میل پر کوئی اکاؤنٹ موجود ہے تو پاس ورڈ ری سیٹ لنک بھیج دیا گیا ہے۔",
+            "password_reset_failed" to "پاس ورڈ ری سیٹ کی درخواست مکمل نہ ہو سکی۔ دوبارہ کوشش کریں۔",
+            "network_error_retry" to "نیٹ ورک خرابی۔ اپنا کنکشن چیک کریں اور دوبارہ کوشش کریں۔",
+            "rate_limit_error" to "بہت زیادہ کوششیں کی گئیں۔ براہ کرم تھوڑا انتظار کر کے دوبارہ کوشش کریں۔",
+            "email_already_in_use" to "اس ای میل کے ساتھ اکاؤنٹ پہلے سے موجود ہے۔ براہ کرم سائن ان کریں۔",
+            "switch_account" to "اکاؤنٹ تبدیل کریں",
+            "unverified_account_badge" to "تصدیق باقی ہے",
+            "verify_email_to_unlock" to "اکاؤنٹ اور پریمیم فیچرز کھولنے کے لیے اپنا ای میل تصدیق کریں۔",
+            "paywall_billing_unavailable" to "Google Play بلنگ تصدیق ابھی منسلک نہیں ہے۔ سرور سے تصدیق کے بغیر پریمیم فعال نہیں ہو سکتا۔",
+            "paywall_restore_unavailable" to "خریداری بحال کرنے کے لیے تصدیق شدہ Google Play بلنگ درکار ہے۔"
     )
 
     fun get(lang: AppLanguage, key: String): String {

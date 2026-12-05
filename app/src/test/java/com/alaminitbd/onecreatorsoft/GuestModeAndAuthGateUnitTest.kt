@@ -233,11 +233,33 @@ class GuestModeAndAuthGateUnitTest {
             "login?tab=1",
             "register",
             "password_recovery",
+            "email_verification",
             "settings",
             "profile",
             "feature_discovery/camera",
             "coming_soon/news_studio",
-            "language_picker"
+            "language_picker",
+            // Basic offline Camera, Video Editing, Photo/Design, and Audio tools stay accessible without forced login
+            "camera_studio",
+            "screen_recorder",
+            "video_editor",
+            "video_editor/proj_1",
+            "video_compressor",
+            "audio_studio",
+            "audio_studio_workspace/proj_1",
+            "microphone_test",
+            "lyrics_vocal_studio",
+            "audio_extractor",
+            "script_library",
+            "smart_prompter/script_1",
+            "script_formatter",
+            "thumbnail_studio",
+            "graphics_studio",
+            "print_studio",
+            "image_tools",
+            "image_mockup",
+            "qr_code",
+            "qr_scanner"
         )
         for (route in publicRoutes) {
             assertEquals("Expected $route to be PUBLIC", RouteAccess.PUBLIC, AuthGateManager.classifyRoute(route))
@@ -248,28 +270,16 @@ class GuestModeAndAuthGateUnitTest {
         }
 
         val protectedRoutes = listOf(
-            "camera_studio",
-            "screen_recorder",
-            "video_editor",
-            "video_editor/proj_1",
-            "video_compressor",
-            "audio_studio",
-            "audio_studio_workspace/proj_1",
-            "lyrics_vocal_studio",
-            "audio_extractor",
             "ai_idea",
             "ai_script_writer",
             "seo_pkg",
-            "script_library",
-            "smart_prompter/script_1",
             "hook_generator",
-            "script_formatter",
-            "thumbnail_studio",
-            "graphics_studio",
-            "print_studio",
             "projects",
             "export_history",
             "storage_inspector",
+            "recycle_bin",
+            "audio_mastering/proj_1",
+            "ar_preview",
             "devices",
             "paywall"
         )
@@ -288,15 +298,15 @@ class GuestModeAndAuthGateUnitTest {
         AuthGateManager.uidProvider = { activeUid }
 
         val blocked = AuthGateManager.checkOperation(
-            operation = ProtectedOperation.MEDIA_EXPORT,
-            targetRoute = "video_editor/proj_42",
-            actionLabel = "Export Video"
+            operation = ProtectedOperation.AI_SCRIPT_GEN,
+            targetRoute = "ai_script_writer",
+            actionLabel = "AI Script Writer"
         )
         assertTrue(blocked is AuthGateDecision.Blocked)
         val pending: PendingAuthAction = (blocked as AuthGateDecision.Blocked).pendingAction
-        assertEquals("video_editor/proj_42", pending.targetRoute)
-        assertEquals("Export Video", pending.actionLabel)
-        assertEquals(ProtectedOperation.MEDIA_EXPORT, pending.operation)
+        assertEquals("ai_script_writer", pending.targetRoute)
+        assertEquals("AI Script Writer", pending.actionLabel)
+        assertEquals(ProtectedOperation.AI_SCRIPT_GEN, pending.operation)
         assertFalse(blocked.isSessionExpired)
 
         // Failed / cancelled login still keeps protected target blocked
@@ -304,7 +314,7 @@ class GuestModeAndAuthGateUnitTest {
         assertTrue(stillBlocked is AuthGateDecision.Blocked)
         assertTrue(AuthGateManager.requireAuthenticatedUid().isFailure)
 
-        // Successful login / sign-up enables resuming intended target
+        // Successful verified login / sign-up enables resuming intended target
         signedIn = true
         activeUid = "uid_resumed_creator"
         val resumed = AuthGateManager.checkNavigation(pending.targetRoute, pending.actionLabel, pending.operation)
@@ -351,7 +361,7 @@ class GuestModeAndAuthGateUnitTest {
         }.exceptionOrNull()
         assertTrue(aiFailure is AuthRequiredException)
 
-        // 2. DesignStudioViewModel blocks export and AI suggestions when guest
+        // 2. DesignStudioViewModel blocks AI suggestions when guest, while preserving offline export
         val designVm = DesignStudioViewModel(context.applicationContext as Application)
         designVm.generateAiThumbnailSuggestions("Creator Studio", AppLanguage.ENGLISH)
         assertFalse(designVm.uiState.value.isAiLoading)
@@ -363,33 +373,23 @@ class GuestModeAndAuthGateUnitTest {
             setAsProjectCover = false,
             saveToGallery = false
         )
-        assertFalse(designVm.uiState.value.isExporting)
-        assertEquals("Authentication required", designVm.uiState.value.exportError)
+        assertNotEquals("Authentication required", designVm.uiState.value.exportError)
 
-        // 3. AudioStudioViewModel blocks recording & export when guest
+        // 3. AudioStudioViewModel and VideoEditorViewModel preserve offline editing/export without forced login error
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
         try {
             val audioVm = AudioStudioViewModel(context, "guest_test_audio", db)
             audioVm.startRecording()
-            assertTrue(audioVm.state.value.errorMessage.contains("Authentication required"))
+            assertFalse(audioVm.state.value.errorMessage.contains("Authentication required"))
 
-            var audioExportResult: File? = File("placeholder")
-            audioVm.exportAudio(AudioExportConfig(format = AudioExportFormat.WAV_PCM)) { out ->
-                audioExportResult = out
-            }
-            assertNull(audioExportResult)
-            assertTrue(audioVm.state.value.errorMessage.contains("Authentication required"))
+            audioVm.exportAudio(AudioExportConfig(format = AudioExportFormat.WAV_PCM)) { _ -> }
+            assertFalse(audioVm.state.value.errorMessage.contains("Authentication required"))
 
-            // 4. VideoEditorViewModel blocks video export when guest
             val videoVm = VideoEditorViewModel(context, "guest_test_video", db)
-            var videoExportResult: File? = File("placeholder")
-            videoVm.exportVideo("1080p", CompressionQualityPreset.BALANCED) { out ->
-                videoExportResult = out
-            }
-            assertNull(videoExportResult)
-            assertTrue(videoVm.state.value.errorMessage.contains("Authentication required"))
+            videoVm.exportVideo("1080p", CompressionQualityPreset.BALANCED) { _ -> }
+            assertFalse(videoVm.state.value.errorMessage.contains("Authentication required"))
 
             audioVm.release()
             videoVm.release()
@@ -413,6 +413,7 @@ class GuestModeAndAuthGateUnitTest {
         var loginClicked = 0
         var signUpClicked = 0
         var authGatePrompted = ""
+        val navigatedTools = mutableListOf<String>()
 
         composeRule.setContent {
             OneCreatorSoftTheme(themeMode = "dark") {
@@ -423,7 +424,7 @@ class GuestModeAndAuthGateUnitTest {
                     userPhotoUrl = "",
                     uid = "",
                     isAuthenticated = false,
-                    onNavigateToTool = { _, _ -> },
+                    onNavigateToTool = { toolId, _ -> navigatedTools.add(toolId) },
                     onOpenProfile = {},
                     onOpenSettings = {},
                     onOpenProjects = { authGatePrompted = "projects" },
@@ -465,14 +466,17 @@ class GuestModeAndAuthGateUnitTest {
         composeRule.onNodeWithTag("home_workspace_list").performScrollToNode(hasTestTag("quick_action_record"))
         composeRule.onNodeWithTag("quick_action_record").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_action_create_project").assertIsDisplayed()
+        // Basic offline camera & video editor quick actions work without forcing login
         composeRule.onNodeWithTag("quick_action_record").performClick()
-        assertEquals("camera_studio", authGatePrompted)
+        assertTrue("camera_studio" in navigatedTools)
+        composeRule.onNodeWithTag("quick_action_create_project").performClick()
+        assertEquals("projects", authGatePrompted)
 
         composeRule.onNodeWithTag("home_workspace_list").performScrollToNode(hasTestTag("quick_action_edit"))
         composeRule.onNodeWithTag("quick_action_edit").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_action_record_audio").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_action_edit").performClick()
-        assertEquals("video_edit", authGatePrompted)
+        assertTrue("video_edit" in navigatedTools)
 
         composeRule.onNodeWithTag("home_workspace_list").performScrollToNode(hasTestTag("guest_projects_empty_card"))
         composeRule.onNodeWithTag("guest_projects_empty_card").assertIsDisplayed()
@@ -815,6 +819,7 @@ class GuestModeAndAuthGateUnitTest {
         AuthGateManager.sessionProvider = { false }
         AuthGateManager.uidProvider = { null }
         var discoveredTool = ""
+        val navigatedTools = mutableListOf<String>()
 
         composeRule.setContent {
             OneCreatorSoftTheme(themeMode = "dark") {
@@ -825,7 +830,7 @@ class GuestModeAndAuthGateUnitTest {
                     userPhotoUrl = "",
                     uid = "",
                     isAuthenticated = false,
-                    onNavigateToTool = { _, _ -> },
+                    onNavigateToTool = { toolId, _ -> navigatedTools.add(toolId) },
                     onOpenProfile = {},
                     onOpenSettings = {},
                     onOpenProjects = {},
@@ -844,15 +849,23 @@ class GuestModeAndAuthGateUnitTest {
         composeRule.onNodeWithTag("home_tool_video_compressor").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithTag("home_tool_camera").fetchSemanticsNodes().isEmpty())
 
-        // 2. Search by tool subtitle & verify guest discovery + auth gate remain intact
+        // 2. Offline tool opens directly while protected AI tool still uses discovery + auth gate
         composeRule.onNodeWithTag("home_workspace_list").performScrollToNode(hasTestTag("home_search_input"))
         composeRule.onNodeWithTag("home_search_input").performTextReplacement("300 DPI")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_workspace_list").performScrollToNode(hasTestTag("home_tool_print_studio"))
         composeRule.onNodeWithTag("home_tool_print_studio").assertIsDisplayed()
         composeRule.onNodeWithTag("home_tool_print_studio").performClick()
-        assertEquals("print_studio", discoveredTool)
-        assertTrue(AuthGateManager.checkNavigation("print_studio") is AuthGateDecision.Blocked)
+        assertTrue("print_studio" in navigatedTools)
+        assertTrue(AuthGateManager.checkNavigation("print_studio") is AuthGateDecision.Allowed)
+
+        composeRule.onNodeWithTag("home_workspace_list").performScrollToNode(hasTestTag("home_search_input"))
+        composeRule.onNodeWithTag("home_search_input").performTextReplacement("Hook")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_workspace_list").performScrollToNode(hasTestTag("home_tool_hook_generator"))
+        composeRule.onNodeWithTag("home_tool_hook_generator").performClick()
+        assertEquals("hook_generator", discoveredTool)
+        assertTrue(AuthGateManager.checkNavigation("hook_generator") is AuthGateDecision.Blocked)
 
         // 3. No matching results state
         composeRule.onNodeWithTag("home_workspace_list").performScrollToNode(hasTestTag("home_search_input"))
@@ -883,12 +896,13 @@ class GuestModeAndAuthGateUnitTest {
         AuthGateManager.sessionProvider = { false }
         AuthGateManager.uidProvider = { null }
         var discoveredTool = ""
+        val navigatedTools = mutableListOf<String>()
 
         composeRule.setContent {
             OneCreatorSoftTheme(themeMode = "dark") {
                 ToolsScreen(
                     currentLang = AppLanguage.ENGLISH,
-                    onNavigateToTool = {},
+                    onNavigateToTool = { navigatedTools.add(it) },
                     isAuthenticated = false,
                     onDiscoverTool = { discoveredTool = it }
                 )
@@ -923,7 +937,7 @@ class GuestModeAndAuthGateUnitTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(Strings.get(AppLanguage.ENGLISH, "no_matching_tools")).assertIsDisplayed()
 
-        // 5. Clear + category filter + guest discovery does not bypass auth gate
+        // 5. Clear + category filter + offline audio opens directly while protected AI/Storage remains gated
         composeRule.onNodeWithContentDescription(Strings.get(AppLanguage.ENGLISH, "cancel")).performClick()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText(Strings.get(AppLanguage.ENGLISH, WorkspaceToolCategory.AUDIO.titleKey))[0].performClick()
@@ -932,7 +946,13 @@ class GuestModeAndAuthGateUnitTest {
         assertTrue(composeRule.onAllNodesWithTag("home_tool_camera").fetchSemanticsNodes().isEmpty())
 
         composeRule.onNodeWithTag("home_tool_audio_studio").performClick()
-        assertEquals("audio_studio", discoveredTool)
-        assertTrue(AuthGateManager.checkNavigation("audio_studio") is AuthGateDecision.Blocked)
+        assertTrue("audio_studio" in navigatedTools)
+        assertTrue(AuthGateManager.checkNavigation("audio_studio") is AuthGateDecision.Allowed)
+
+        composeRule.onAllNodesWithText(Strings.get(AppLanguage.ENGLISH, WorkspaceToolCategory.AI_CREATOR.titleKey))[0].performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("home_tool_ai_idea").performClick()
+        assertEquals("ai_idea", discoveredTool)
+        assertTrue(AuthGateManager.checkNavigation("ai_idea") is AuthGateDecision.Blocked)
     }
 }

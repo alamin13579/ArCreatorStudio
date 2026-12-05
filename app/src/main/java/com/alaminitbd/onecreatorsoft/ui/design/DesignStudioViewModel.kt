@@ -747,10 +747,6 @@ class DesignStudioViewModel(application: Application) : AndroidViewModel(applica
         setAsProjectCover: Boolean,
         saveToGallery: Boolean
     ) {
-        if (!com.alaminitbd.onecreatorsoft.auth.AuthGateManager.isAuthenticated()) {
-            _uiState.update { it.copy(isExporting = false, exportError = "Authentication required") }
-            return
-        }
         viewModelScope.launch {
             _uiState.update { it.copy(isExporting = true, exportError = null, lastExportOutcome = null) }
             val result = withContext(Dispatchers.IO) {

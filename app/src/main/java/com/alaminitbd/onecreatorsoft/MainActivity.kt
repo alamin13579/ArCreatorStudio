@@ -26,7 +26,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.ClearCredentialStateRequest
@@ -40,10 +42,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.alaminitbd.onecreatorsoft.auth.AuthErrorClassifier
+import com.alaminitbd.onecreatorsoft.auth.AuthFlowErrorKind
 import com.alaminitbd.onecreatorsoft.auth.AuthGateDecision
 import com.alaminitbd.onecreatorsoft.auth.AuthGateManager
 import com.alaminitbd.onecreatorsoft.auth.AuthMode
 import com.alaminitbd.onecreatorsoft.auth.AuthRequiredDialog
+import com.alaminitbd.onecreatorsoft.auth.EmailRegisterResult
+import com.alaminitbd.onecreatorsoft.auth.EmailSignInResult
+import com.alaminitbd.onecreatorsoft.auth.EmailVerificationCooldownTracker
+import com.alaminitbd.onecreatorsoft.auth.PasswordResetResult
 import com.alaminitbd.onecreatorsoft.auth.PendingAuthAction
 import com.alaminitbd.onecreatorsoft.auth.ProtectedOperation
 import com.alaminitbd.onecreatorsoft.data.*
@@ -72,6 +80,7 @@ import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -175,34 +184,58 @@ class MainActivity : ComponentActivity() {
             }
 
             var currentUser by remember { mutableStateOf(FirebaseRepository.auth?.currentUser) }
-            var hadAuthenticatedSession by remember { mutableStateOf(currentUser != null) }
+            var isUserVerified by remember { mutableStateOf(currentUser?.isEmailVerified == true) }
+            val isVerifiedAuthenticated = currentUser != null && isUserVerified
+            var hadAuthenticatedSession by remember { mutableStateOf(isVerifiedAuthenticated) }
             var sessionExpiredFlag by remember { mutableStateOf(false) }
             var isManualSignOut by remember { mutableStateOf(false) }
 
-            var licenseStatus by remember { mutableStateOf(if (currentUser != null) "trial" else "guest") }
-            var licensePlan by remember { mutableStateOf(if (currentUser != null) "trial" else "guest") }
+            var licenseStatus by remember { mutableStateOf(if (isVerifiedAuthenticated) "trial" else "guest") }
+            var licensePlan by remember { mutableStateOf(if (isVerifiedAuthenticated) "trial" else "guest") }
+            var trialDaysRemaining by remember { mutableIntStateOf(0) }
             var isAuthLoading by remember { mutableStateOf(false) }
             var authErrorMessage by remember { mutableStateOf("") }
             var resetStatusMessage by remember { mutableStateOf("") }
+            var verificationPendingEmail by remember { mutableStateOf<String?>(null) }
+            var verificationStatusMessage by remember { mutableStateOf("") }
+            val cooldownTracker = remember { EmailVerificationCooldownTracker() }
+            var resendCooldownSeconds by remember { mutableIntStateOf(0) }
 
             var pendingAuthAction by remember { mutableStateOf<PendingAuthAction?>(null) }
             var authPromptAction by remember { mutableStateOf<PendingAuthAction?>(null) }
             var discoveryToolId by remember { mutableStateOf<String?>(null) }
             var showAccountSecurityDialog by remember { mutableStateOf(false) }
 
+            LaunchedEffect(resendCooldownSeconds > 0, verificationPendingEmail) {
+                while (resendCooldownSeconds > 0) {
+                    delay(500L)
+                    val targetEmail = verificationPendingEmail ?: currentUser?.email
+                    resendCooldownSeconds = cooldownTracker.remainingSeconds(targetEmail)
+                }
+            }
+
             // Authoritative FirebaseAuth listener to catch external revocation / expiry in real time
             DisposableEffect(Unit) {
                 val auth = FirebaseRepository.auth
                 val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
                     val updatedUser = firebaseAuth.currentUser
+                    val verifiedNow = updatedUser?.isEmailVerified == true
                     if (updatedUser == null && hadAuthenticatedSession && !isManualSignOut) {
                         sessionExpiredFlag = true
+                    }
+                    if (updatedUser == null) {
+                        isUserVerified = false
+                        verificationPendingEmail = null
+                        verificationStatusMessage = ""
                         licenseStatus = "guest"
                         licensePlan = "guest"
-                    }
-                    if (updatedUser != null) {
-                        hadAuthenticatedSession = true
-                        sessionExpiredFlag = false
+                        trialDaysRemaining = 0
+                    } else {
+                        isUserVerified = verifiedNow
+                        if (verifiedNow) {
+                            hadAuthenticatedSession = true
+                            sessionExpiredFlag = false
+                        }
                     }
                     currentUser = updatedUser
                 }
@@ -218,6 +251,8 @@ class MainActivity : ComponentActivity() {
                 pendingAuthAction = actionToResume
                 authErrorMessage = ""
                 resetStatusMessage = ""
+                verificationPendingEmail = null
+                verificationStatusMessage = ""
                 navController.navigate("login?tab=${mode.tabIndex}") {
                     launchSingleTop = true
                 }
@@ -235,24 +270,45 @@ class MainActivity : ComponentActivity() {
                     }
                     is AuthGateDecision.Blocked -> {
                         pendingAuthAction = decision.pendingAction
-                        authPromptAction = decision.pendingAction
+                        if (decision.requiresEmailVerification) {
+                            authPromptAction = null
+                            verificationPendingEmail = currentUser?.email
+                            verificationStatusMessage = ""
+                            authErrorMessage = Strings.get(currentLang, "email_verification_required")
+                            navController.navigate("email_verification") {
+                                launchSingleTop = true
+                            }
+                        } else {
+                            authPromptAction = decision.pendingAction
+                        }
                     }
                 }
             }
 
             @Composable
             fun RedirectProtectedRouteToLogin(route: String, actionLabel: String = "") {
-                LaunchedEffect(route) {
+                LaunchedEffect(route, currentUser, isUserVerified) {
                     val pending = PendingAuthAction(targetRoute = route, actionLabel = actionLabel)
                     pendingAuthAction = pending
-                    authErrorMessage = if (sessionExpiredFlag) {
-                        Strings.get(currentLang, "session_expired")
+                    val signedInUnverified = currentUser != null && !isUserVerified
+                    if (signedInUnverified) {
+                        verificationPendingEmail = currentUser?.email
+                        verificationStatusMessage = ""
+                        authErrorMessage = Strings.get(currentLang, "email_verification_required")
+                        navController.navigate("email_verification") {
+                            popUpTo("home") { inclusive = false }
+                            launchSingleTop = true
+                        }
                     } else {
-                        ""
-                    }
-                    navController.navigate("login?tab=0") {
-                        popUpTo("home") { inclusive = false }
-                        launchSingleTop = true
+                        authErrorMessage = if (sessionExpiredFlag) {
+                            Strings.get(currentLang, "session_expired")
+                        } else {
+                            ""
+                        }
+                        navController.navigate("login?tab=0") {
+                            popUpTo("home") { inclusive = false }
+                            launchSingleTop = true
+                        }
                     }
                 }
             }
@@ -261,6 +317,27 @@ class MainActivity : ComponentActivity() {
                 isAuthLoading = true
                 authErrorMessage = ""
                 lifecycleScope.launch {
+                    val verified = if (user.isEmailVerified) {
+                        true
+                    } else {
+                        FirebaseRepository.refreshUserVerification(user).getOrNull() == true
+                    }
+                    if (!verified) {
+                        currentUser = user
+                        isUserVerified = false
+                        licenseStatus = "guest"
+                        licensePlan = "guest"
+                        trialDaysRemaining = 0
+                        verificationPendingEmail = user.email.orEmpty()
+                        verificationStatusMessage = ""
+                        authErrorMessage = Strings.get(currentLang, "email_verification_required")
+                        isAuthLoading = false
+                        navController.navigate("email_verification") {
+                            launchSingleTop = true
+                        }
+                        return@launch
+                    }
+
                     val deviceId = prefsManager.getOrCreateDeviceId()
                     val initResult = FirebaseRepository.initializeUserAndLicense(
                         uid = user.uid,
@@ -277,8 +354,11 @@ class MainActivity : ComponentActivity() {
                         if (state != null && state.isBlocked) {
                             FirebaseRepository.auth?.signOut()
                             currentUser = null
+                            isUserVerified = false
+                            verificationPendingEmail = null
                             licenseStatus = "guest"
                             licensePlan = "guest"
+                            trialDaysRemaining = 0
                             authErrorMessage = Strings.get(currentLang, "account_blocked")
                             isAuthLoading = false
                             navController.navigate("login?tab=0") { popUpTo("home") { inclusive = false } }
@@ -289,17 +369,22 @@ class MainActivity : ComponentActivity() {
                         if (lic != null) {
                             licenseStatus = lic.status
                             licensePlan = lic.plan
+                            trialDaysRemaining = FirebaseRepository.getTrialDaysRemaining(lic.trialStart)
                         } else {
                             licenseStatus = "trial"
                             licensePlan = "trial"
+                            trialDaysRemaining = 0
                         }
                         currentUser = user
+                        isUserVerified = true
+                        verificationPendingEmail = null
+                        verificationStatusMessage = ""
                         hadAuthenticatedSession = true
                         sessionExpiredFlag = false
                         isAuthLoading = false
 
                         val targetRoute = pendingAuthAction?.targetRoute?.takeIf {
-                            it.isNotBlank() && it != "login" && it != "register"
+                            it.isNotBlank() && it != "login" && it != "register" && it != "email_verification"
                         } ?: "home"
                         pendingAuthAction = null
 
@@ -318,23 +403,45 @@ class MainActivity : ComponentActivity() {
                         if (ex is FirebaseRepository.AccountBlockedException) {
                             FirebaseRepository.auth?.signOut()
                             currentUser = null
+                            isUserVerified = false
+                            verificationPendingEmail = null
                             licenseStatus = "guest"
                             licensePlan = "guest"
+                            trialDaysRemaining = 0
                             authErrorMessage = Strings.get(currentLang, "account_blocked")
                             isAuthLoading = false
                             navController.navigate("login?tab=0") { popUpTo("home") { inclusive = false } }
                         } else {
                             Log.e(TAG, "Account setup failed with network/firestore error", ex)
                             isAuthLoading = false
-                            authErrorMessage = Strings.get(currentLang, "init_failed_retry")
+                            val kind = AuthErrorClassifier.classifyFirebaseError(ex)
+                            authErrorMessage = if (kind == AuthFlowErrorKind.EMAIL_NOT_VERIFIED ||
+                                kind == AuthFlowErrorKind.NETWORK_ERROR ||
+                                kind == AuthFlowErrorKind.RATE_LIMITED
+                            ) {
+                                AuthErrorClassifier.localize(currentLang, kind)
+                            } else {
+                                Strings.get(currentLang, "init_failed_retry")
+                            }
                         }
                     }
                 }
             }
 
             LaunchedEffect(currentUser) {
+                if (isAuthLoading) return@LaunchedEffect
                 val user = currentUser
                 if (user != null) {
+                    val refreshResult = FirebaseRepository.refreshUserVerification(user)
+                    val verified = refreshResult.getOrNull() ?: user.isEmailVerified
+                    isUserVerified = verified
+                    if (!verified) {
+                        licenseStatus = "guest"
+                        licensePlan = "guest"
+                        trialDaysRemaining = 0
+                        return@LaunchedEffect
+                    }
+
                     val deviceId = prefsManager.getOrCreateDeviceId()
                     val initResult = FirebaseRepository.initializeUserAndLicense(
                         uid = user.uid,
@@ -350,14 +457,19 @@ class MainActivity : ComponentActivity() {
                         if (state != null && state.isBlocked) {
                             FirebaseRepository.auth?.signOut()
                             currentUser = null
+                            isUserVerified = false
                             licenseStatus = "guest"
                             licensePlan = "guest"
+                            trialDaysRemaining = 0
                             authErrorMessage = Strings.get(currentLang, "account_blocked")
                         } else {
+                            hadAuthenticatedSession = true
+                            sessionExpiredFlag = false
                             val lic = FirebaseRepository.getLicense(user.uid)
                             if (lic != null) {
                                 licenseStatus = lic.status
                                 licensePlan = lic.plan
+                                trialDaysRemaining = FirebaseRepository.getTrialDaysRemaining(lic.trialStart)
                             }
                         }
                     } else {
@@ -365,14 +477,18 @@ class MainActivity : ComponentActivity() {
                         if (ex is FirebaseRepository.AccountBlockedException) {
                             FirebaseRepository.auth?.signOut()
                             currentUser = null
+                            isUserVerified = false
                             licenseStatus = "guest"
                             licensePlan = "guest"
+                            trialDaysRemaining = 0
                             authErrorMessage = Strings.get(currentLang, "account_blocked")
                         }
                     }
                 } else {
+                    isUserVerified = false
                     licenseStatus = "guest"
                     licensePlan = "guest"
+                    trialDaysRemaining = 0
                 }
             }
 
@@ -422,7 +538,8 @@ class MainActivity : ComponentActivity() {
                     } catch (e: Exception) {
                         Log.e(TAG, "Google Sign-In failed", e)
                         isAuthLoading = false
-                        authErrorMessage = e.localizedMessage ?: Strings.get(currentLang, "sign_in_error")
+                        val kind = AuthErrorClassifier.classifyFirebaseError(e)
+                        authErrorMessage = AuthErrorClassifier.localize(currentLang, kind)
                     }
                 }
             }
@@ -431,20 +548,38 @@ class MainActivity : ComponentActivity() {
                 isAuthLoading = true
                 authErrorMessage = ""
                 resetStatusMessage = ""
+                verificationStatusMessage = ""
                 lifecycleScope.launch {
                     val result = FirebaseRepository.signInWithEmail(email, pass)
                     if (result.isSuccess) {
-                        val user = result.getOrNull()
-                        if (user != null) {
-                            setupAccountAndNavigate(user)
-                        } else {
-                            isAuthLoading = false
-                            authErrorMessage = Strings.get(currentLang, "invalid_credentials")
+                        when (val signInOutcome = result.getOrNull()) {
+                            is EmailSignInResult.Verified -> {
+                                setupAccountAndNavigate(signInOutcome.user)
+                            }
+                            is EmailSignInResult.VerificationRequired -> {
+                                isAuthLoading = false
+                                currentUser = signInOutcome.user
+                                isUserVerified = false
+                                licenseStatus = "guest"
+                                licensePlan = "guest"
+                                trialDaysRemaining = 0
+                                verificationPendingEmail = signInOutcome.email
+                                verificationStatusMessage = ""
+                                authErrorMessage = Strings.get(currentLang, "email_verification_required")
+                                resendCooldownSeconds = cooldownTracker.remainingSeconds(signInOutcome.email)
+                                navController.navigate("email_verification") {
+                                    launchSingleTop = true
+                                }
+                            }
+                            null -> {
+                                isAuthLoading = false
+                                authErrorMessage = Strings.get(currentLang, "invalid_credentials")
+                            }
                         }
                     } else {
                         isAuthLoading = false
-                        val ex = result.exceptionOrNull()
-                        authErrorMessage = ex?.localizedMessage ?: Strings.get(currentLang, "invalid_credentials")
+                        val kind = AuthErrorClassifier.classifyFirebaseError(result.exceptionOrNull())
+                        authErrorMessage = AuthErrorClassifier.localize(currentLang, kind)
                     }
                 }
             }
@@ -453,20 +588,127 @@ class MainActivity : ComponentActivity() {
                 isAuthLoading = true
                 authErrorMessage = ""
                 resetStatusMessage = ""
+                verificationStatusMessage = ""
                 lifecycleScope.launch {
                     val result = FirebaseRepository.registerWithEmail(email, pass, name)
                     if (result.isSuccess) {
-                        val user = result.getOrNull()
-                        if (user != null) {
-                            setupAccountAndNavigate(user)
-                        } else {
-                            isAuthLoading = false
-                            authErrorMessage = Strings.get(currentLang, "sign_in_error")
+                        when (val regOutcome = result.getOrNull()) {
+                            is EmailRegisterResult.VerificationSent -> {
+                                isAuthLoading = false
+                                currentUser = regOutcome.user
+                                isUserVerified = false
+                                licenseStatus = "guest"
+                                licensePlan = "guest"
+                                trialDaysRemaining = 0
+                                verificationPendingEmail = regOutcome.email
+                                authErrorMessage = ""
+                                verificationStatusMessage = Strings.get(currentLang, "email_verification_sent")
+                                cooldownTracker.recordSent(regOutcome.email)
+                                resendCooldownSeconds = cooldownTracker.remainingSeconds(regOutcome.email)
+                                navController.navigate("email_verification") {
+                                    launchSingleTop = true
+                                }
+                            }
+                            is EmailRegisterResult.CreatedVerificationSendFailed -> {
+                                isAuthLoading = false
+                                currentUser = regOutcome.user
+                                isUserVerified = false
+                                licenseStatus = "guest"
+                                licensePlan = "guest"
+                                trialDaysRemaining = 0
+                                verificationPendingEmail = regOutcome.email
+                                verificationStatusMessage = ""
+                                val kind = AuthErrorClassifier.classifyFirebaseError(regOutcome.cause)
+                                authErrorMessage = if (kind == AuthFlowErrorKind.RATE_LIMITED ||
+                                    kind == AuthFlowErrorKind.NETWORK_ERROR
+                                ) {
+                                    AuthErrorClassifier.localize(currentLang, kind)
+                                } else {
+                                    Strings.get(currentLang, "verification_send_failed")
+                                }
+                                navController.navigate("email_verification") {
+                                    launchSingleTop = true
+                                }
+                            }
+                            null -> {
+                                isAuthLoading = false
+                                authErrorMessage = Strings.get(currentLang, "sign_in_error")
+                            }
                         }
                     } else {
                         isAuthLoading = false
-                        val ex = result.exceptionOrNull()
-                        authErrorMessage = ex?.localizedMessage ?: Strings.get(currentLang, "sign_in_error")
+                        val kind = AuthErrorClassifier.classifyFirebaseError(result.exceptionOrNull())
+                        authErrorMessage = AuthErrorClassifier.localize(currentLang, kind)
+                    }
+                }
+            }
+
+            fun performCheckVerification() {
+                val target = currentUser ?: FirebaseRepository.auth?.currentUser
+                if (target == null) {
+                    authErrorMessage = Strings.get(currentLang, "sign_in_error")
+                    return
+                }
+                isAuthLoading = true
+                authErrorMessage = ""
+                verificationStatusMessage = ""
+                lifecycleScope.launch {
+                    val res = FirebaseRepository.refreshUserVerification(target)
+                    if (res.isSuccess) {
+                        val verified = res.getOrNull() == true
+                        if (verified) {
+                            verificationStatusMessage = Strings.get(currentLang, "email_verified_success")
+                            setupAccountAndNavigate(target)
+                        } else {
+                            isAuthLoading = false
+                            isUserVerified = false
+                            authErrorMessage = Strings.get(currentLang, "still_not_verified")
+                        }
+                    } else {
+                        isAuthLoading = false
+                        val kind = AuthErrorClassifier.classifyFirebaseError(res.exceptionOrNull())
+                        authErrorMessage = AuthErrorClassifier.localize(currentLang, kind)
+                    }
+                }
+            }
+
+            fun performResendVerification() {
+                val target = currentUser ?: FirebaseRepository.auth?.currentUser
+                val targetEmail = verificationPendingEmail ?: target?.email
+                if (target == null) {
+                    authErrorMessage = Strings.get(currentLang, "sign_in_error")
+                    return
+                }
+                if (!cooldownTracker.canSend(targetEmail)) {
+                    resendCooldownSeconds = cooldownTracker.remainingSeconds(targetEmail)
+                    return
+                }
+                isAuthLoading = true
+                authErrorMessage = ""
+                verificationStatusMessage = ""
+                lifecycleScope.launch {
+                    val res = FirebaseRepository.resendVerificationEmail(target)
+                    if (res.isSuccess) {
+                        val alreadyVerified = res.getOrNull() == true
+                        if (alreadyVerified) {
+                            verificationStatusMessage = Strings.get(currentLang, "email_verified_success")
+                            setupAccountAndNavigate(target)
+                        } else {
+                            isAuthLoading = false
+                            cooldownTracker.recordSent(targetEmail)
+                            resendCooldownSeconds = cooldownTracker.remainingSeconds(targetEmail)
+                            verificationStatusMessage = Strings.get(currentLang, "email_verification_sent")
+                        }
+                    } else {
+                        isAuthLoading = false
+                        val kind = AuthErrorClassifier.classifyFirebaseError(res.exceptionOrNull())
+                        authErrorMessage = if (kind == AuthFlowErrorKind.RATE_LIMITED ||
+                            kind == AuthFlowErrorKind.NETWORK_ERROR
+                        ) {
+                            AuthErrorClassifier.localize(currentLang, kind)
+                        } else {
+                            Strings.get(currentLang, "verification_send_failed")
+                        }
                     }
                 }
             }
@@ -476,21 +718,27 @@ class MainActivity : ComponentActivity() {
                 authErrorMessage = ""
                 resetStatusMessage = ""
                 lifecycleScope.launch {
-                    val result = FirebaseRepository.sendPasswordResetEmail(email)
-                    isAuthLoading = false
-                    if (result.isSuccess) {
-                        resetStatusMessage = Strings.get(currentLang, "password_reset_sent")
-                    } else {
-                        authErrorMessage = result.exceptionOrNull()?.localizedMessage
-                            ?: Strings.get(currentLang, "sign_in_error")
+                    when (val res = FirebaseRepository.requestPasswordReset(email)) {
+                        is PasswordResetResult.NeutralSent -> {
+                            isAuthLoading = false
+                            resetStatusMessage = Strings.get(currentLang, "password_reset_neutral_sent")
+                        }
+                        is PasswordResetResult.Failure -> {
+                            isAuthLoading = false
+                            authErrorMessage = AuthErrorClassifier.localize(
+                                lang = currentLang,
+                                kind = res.errorKind,
+                                isPasswordReset = true
+                            )
+                        }
                     }
                 }
             }
 
-            fun performSignOut() {
+            fun performSignOut(destinationRoute: String = "home") {
                 isManualSignOut = true
                 val uidToClear = currentUser?.uid
-                if (!uidToClear.isNullOrBlank()) {
+                if (!uidToClear.isNullOrBlank() && isUserVerified) {
                     FirebaseRepository.setRealtimePresence(uidToClear, false)
                 }
                 FirebaseRepository.auth?.signOut()
@@ -501,18 +749,34 @@ class MainActivity : ComponentActivity() {
                         Log.e(TAG, "Failed to clear credential state", e)
                     }
                     currentUser = null
+                    isUserVerified = false
+                    verificationPendingEmail = null
+                    verificationStatusMessage = ""
                     hadAuthenticatedSession = false
                     sessionExpiredFlag = false
                     licenseStatus = "guest"
                     licensePlan = "guest"
-                    pendingAuthAction = null
+                    trialDaysRemaining = 0
+                    resendCooldownSeconds = 0
+                    cooldownTracker.reset()
+                    if (destinationRoute == "home") {
+                        pendingAuthAction = null
+                    }
                     authPromptAction = null
                     showAccountSecurityDialog = false
                     authErrorMessage = ""
                     resetStatusMessage = ""
+                    isAuthLoading = false
                     isManualSignOut = false
-                    navController.navigate("home") {
-                        popUpTo(0) { inclusive = true }
+                    if (destinationRoute == "home") {
+                        navController.navigate("home") {
+                            popUpTo(0) { inclusive = true }
+                        }
+                    } else {
+                        navController.navigate(destinationRoute) {
+                            popUpTo("home") { inclusive = false }
+                            launchSingleTop = true
+                        }
                     }
                 }
             }
@@ -532,8 +796,10 @@ class MainActivity : ComponentActivity() {
                                     lifecycleScope.launch {
                                         prefsManager.setLanguage(selectedLang.code)
                                         prefsManager.setFirstLaunchDone()
-                                        currentUser?.let { user ->
-                                            FirebaseRepository.updateUserLanguage(user.uid, selectedLang.code)
+                                        if (isVerifiedAuthenticated) {
+                                            currentUser?.let { user ->
+                                                FirebaseRepository.updateUserLanguage(user.uid, selectedLang.code)
+                                            }
                                         }
                                     }
                                     navController.navigate("home") {
@@ -560,13 +826,21 @@ class MainActivity : ComponentActivity() {
                                 initialTab = initialTab,
                                 pendingActionLabel = pendingAuthAction?.actionLabel,
                                 resetStatusMessage = resetStatusMessage,
+                                verificationPendingEmail = verificationPendingEmail,
+                                verificationStatusMessage = verificationStatusMessage,
+                                resendCooldownSeconds = resendCooldownSeconds,
                                 onGoogleSignInClicked = { performGoogleSignIn() },
                                 onEmailSignIn = { email, pass -> performEmailSignIn(email, pass) },
                                 onEmailRegister = { email, pass, name -> performEmailRegister(email, pass, name) },
                                 onPasswordReset = { email -> performPasswordReset(email) },
+                                onCheckVerification = { performCheckVerification() },
+                                onResendVerification = { performResendVerification() },
+                                onSwitchAccountFromVerification = { performSignOut(destinationRoute = "login?tab=0") },
                                 onBack = {
                                     pendingAuthAction = null
                                     authErrorMessage = ""
+                                    verificationPendingEmail = null
+                                    verificationStatusMessage = ""
                                     if (!navController.popBackStack()) {
                                         navController.navigate("home") {
                                             popUpTo(0) { inclusive = true }
@@ -584,13 +858,47 @@ class MainActivity : ComponentActivity() {
                                 initialTab = 1,
                                 pendingActionLabel = pendingAuthAction?.actionLabel,
                                 resetStatusMessage = resetStatusMessage,
+                                verificationPendingEmail = verificationPendingEmail,
+                                verificationStatusMessage = verificationStatusMessage,
+                                resendCooldownSeconds = resendCooldownSeconds,
                                 onGoogleSignInClicked = { performGoogleSignIn() },
                                 onEmailSignIn = { email, pass -> performEmailSignIn(email, pass) },
                                 onEmailRegister = { email, pass, name -> performEmailRegister(email, pass, name) },
                                 onPasswordReset = { email -> performPasswordReset(email) },
+                                onCheckVerification = { performCheckVerification() },
+                                onResendVerification = { performResendVerification() },
+                                onSwitchAccountFromVerification = { performSignOut(destinationRoute = "login?tab=0") },
                                 onBack = {
                                     pendingAuthAction = null
                                     authErrorMessage = ""
+                                    verificationPendingEmail = null
+                                    verificationStatusMessage = ""
+                                    if (!navController.popBackStack()) {
+                                        navController.navigate("home") {
+                                            popUpTo(0) { inclusive = true }
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        composable("email_verification") {
+                            val pendingEmail = verificationPendingEmail ?: currentUser?.email.orEmpty()
+                            EmailVerificationScreen(
+                                currentLang = currentLang,
+                                email = pendingEmail,
+                                isLoading = isAuthLoading,
+                                statusMessage = verificationStatusMessage,
+                                errorMessage = authErrorMessage,
+                                resendCooldownSeconds = resendCooldownSeconds,
+                                onCheckVerified = { performCheckVerification() },
+                                onResendEmail = { performResendVerification() },
+                                onSwitchAccount = { performSignOut(destinationRoute = "login?tab=0") },
+                                onBack = {
+                                    pendingAuthAction = null
+                                    authErrorMessage = ""
+                                    verificationStatusMessage = ""
+                                    verificationPendingEmail = null
                                     if (!navController.popBackStack()) {
                                         navController.navigate("home") {
                                             popUpTo(0) { inclusive = true }
@@ -601,16 +909,27 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("paywall") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("paywall", Strings.get(currentLang, "manage_subscription"))
                             } else {
                                 PaywallScreen(
                                     currentLang = currentLang,
                                     context = applicationContext,
-                                    onSubscribed = {
-                                        licenseStatus = "active"
-                                        licensePlan = "premium"
-                                        navController.navigate("home") { popUpTo("paywall") { inclusive = true } }
+                                    licenseStatus = licenseStatus,
+                                    licensePlan = licensePlan,
+                                    trialDaysRemaining = trialDaysRemaining,
+                                    onRefreshEntitlement = {
+                                        val uid = currentUser?.uid
+                                        if (!uid.isNullOrBlank()) {
+                                            lifecycleScope.launch {
+                                                val lic = FirebaseRepository.getLicense(uid)
+                                                if (lic != null) {
+                                                    licenseStatus = lic.status
+                                                    licensePlan = lic.plan
+                                                    trialDaysRemaining = FirebaseRepository.getTrialDaysRemaining(lic.trialStart)
+                                                }
+                                            }
+                                        }
                                     },
                                     onBack = { navController.popBackStack() }
                                 )
@@ -619,18 +938,22 @@ class MainActivity : ComponentActivity() {
 
                         composable("home") {
                             val user = currentUser
-                            val isAuthed = user != null
-                            val realName = user?.let { u ->
-                                u.displayName?.takeIf { it.isNotBlank() }
-                                    ?: u.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-                                    ?: ""
-                            } ?: ""
+                            val isAuthed = isVerifiedAuthenticated
+                            val realName = if (isAuthed) {
+                                user?.let { u ->
+                                    u.displayName?.takeIf { it.isNotBlank() }
+                                        ?: u.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                                        ?: ""
+                                } ?: ""
+                            } else {
+                                ""
+                            }
                             HomeScreen(
                                 currentLang = currentLang,
                                 context = applicationContext,
                                 userName = realName,
-                                userPhotoUrl = user?.photoUrl?.toString() ?: "",
-                                uid = user?.uid ?: "",
+                                userPhotoUrl = if (isAuthed) user?.photoUrl?.toString() ?: "" else "",
+                                uid = if (isAuthed) user?.uid ?: "" else "",
                                 isAuthenticated = isAuthed,
                                 onNavigateToTool = { toolId, _ ->
                                     val route = AuthGateManager.mapToolIdToRoute(toolId)
@@ -674,8 +997,12 @@ class MainActivity : ComponentActivity() {
                                     )
                                 },
                                 onOpenSecurity = {
-                                    if (currentUser != null) {
+                                    if (isVerifiedAuthenticated) {
                                         showAccountSecurityDialog = true
+                                    } else if (currentUser != null && !isUserVerified) {
+                                        verificationPendingEmail = currentUser?.email
+                                        authErrorMessage = Strings.get(currentLang, "email_verification_required")
+                                        navController.navigate("email_verification") { launchSingleTop = true }
                                     } else {
                                         authPromptAction = PendingAuthAction(
                                             targetRoute = "profile",
@@ -700,31 +1027,36 @@ class MainActivity : ComponentActivity() {
                                         operation = AuthGateManager.mapToolIdToOperation(toolOrRoute)
                                     )
                                     pendingAuthAction = pending
-                                    authPromptAction = pending
+                                    if (currentUser != null && !isUserVerified) {
+                                        authPromptAction = null
+                                        verificationPendingEmail = currentUser?.email
+                                        authErrorMessage = Strings.get(currentLang, "email_verification_required")
+                                        navController.navigate("email_verification") { launchSingleTop = true }
+                                    } else {
+                                        authPromptAction = pending
+                                    }
                                 }
                             )
                         }
 
                         composable("camera_studio") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("camera_studio", Strings.get(currentLang, "tool_camera"))
-                            } else {
-                                val projectRepo = remember {
-                                    ProjectRepository(
-                                        context = applicationContext,
-                                        projectDao = appDatabase.projectDao(),
-                                        scriptDao = appDatabase.scriptDao()
-                                    )
-                                }
-                                CameraStudioScreen(
-                                    currentLang = currentLang,
-                                    projectRepository = projectRepo,
-                                    scope = lifecycleScope,
-                                    onNavigateBack = { navController.popBackStack() },
-                                    onNavigateToProject = { navController.navigate("projects") },
-                                    onOpenMicTest = { navController.navigate("microphone_test") }
+                            val projectRepo = remember {
+                                ProjectRepository(
+                                    context = applicationContext,
+                                    projectDao = appDatabase.projectDao(),
+                                    scriptDao = appDatabase.scriptDao()
                                 )
                             }
+                            CameraStudioScreen(
+                                currentLang = currentLang,
+                                projectRepository = projectRepo,
+                                scope = lifecycleScope,
+                                onNavigateBack = { navController.popBackStack() },
+                                onNavigateToProject = {
+                                    navigateOrPromptAuth("projects", Strings.get(currentLang, "my_projects"), ProtectedOperation.PRIVATE_PROJECTS)
+                                },
+                                onOpenMicTest = { navController.navigate("microphone_test") }
+                            )
                         }
 
                         composable(
@@ -732,30 +1064,28 @@ class MainActivity : ComponentActivity() {
                             arguments = listOf(navArgument("projectId") { type = NavType.StringType })
                         ) { backStackEntry ->
                             val projectId = backStackEntry.arguments?.getString("projectId")
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("camera_studio/$projectId", Strings.get(currentLang, "tool_camera"))
-                            } else {
-                                val projectRepo = remember {
-                                    ProjectRepository(
-                                        context = applicationContext,
-                                        projectDao = appDatabase.projectDao(),
-                                        scriptDao = appDatabase.scriptDao()
-                                    )
-                                }
-                                CameraStudioScreen(
-                                    currentLang = currentLang,
-                                    projectRepository = projectRepo,
-                                    scope = lifecycleScope,
-                                    initialProjectId = projectId,
-                                    onNavigateBack = { navController.popBackStack() },
-                                    onNavigateToProject = { navController.navigate("projects") },
-                                    onOpenMicTest = { navController.navigate("microphone_test") }
+                            val projectRepo = remember {
+                                ProjectRepository(
+                                    context = applicationContext,
+                                    projectDao = appDatabase.projectDao(),
+                                    scriptDao = appDatabase.scriptDao()
                                 )
                             }
+                            CameraStudioScreen(
+                                currentLang = currentLang,
+                                projectRepository = projectRepo,
+                                scope = lifecycleScope,
+                                initialProjectId = projectId,
+                                onNavigateBack = { navController.popBackStack() },
+                                onNavigateToProject = {
+                                    navigateOrPromptAuth("projects", Strings.get(currentLang, "my_projects"), ProtectedOperation.PRIVATE_PROJECTS)
+                                },
+                                onOpenMicTest = { navController.navigate("microphone_test") }
+                            )
                         }
 
                         composable("ar_preview") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("ar_preview", Strings.get(currentLang, "tool_ar_preview"))
                             } else {
                                 ArPreviewScreen(
@@ -766,30 +1096,26 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("screen_recorder") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("screen_recorder", Strings.get(currentLang, "tool_screen_recorder"))
-                            } else {
-                                val projectRepo = remember {
-                                    ProjectRepository(
-                                        context = applicationContext,
-                                        projectDao = appDatabase.projectDao(),
-                                        scriptDao = appDatabase.scriptDao()
-                                    )
-                                }
-                                ScreenRecorderScreen(
-                                    currentLang = currentLang,
-                                    projectRepository = projectRepo,
-                                    scope = lifecycleScope,
-                                    onNavigateBack = { navController.popBackStack() },
-                                    onNavigateToProject = { pId -> navController.navigate("video_editor/$pId") },
-                                    onNavigateToCompressor = { pId, assetId ->
-                                        navController.navigate("video_compressor?projectId=$pId&assetId=$assetId")
-                                    },
-                                    onNavigateToAudioExtractor = { pId, assetId ->
-                                        navController.navigate("audio_extractor?projectId=$pId&assetId=$assetId")
-                                    }
+                            val projectRepo = remember {
+                                ProjectRepository(
+                                    context = applicationContext,
+                                    projectDao = appDatabase.projectDao(),
+                                    scriptDao = appDatabase.scriptDao()
                                 )
                             }
+                            ScreenRecorderScreen(
+                                currentLang = currentLang,
+                                projectRepository = projectRepo,
+                                scope = lifecycleScope,
+                                onNavigateBack = { navController.popBackStack() },
+                                onNavigateToProject = { pId -> navController.navigate("video_editor/$pId") },
+                                onNavigateToCompressor = { pId, assetId ->
+                                    navController.navigate("video_compressor?projectId=$pId&assetId=$assetId")
+                                },
+                                onNavigateToAudioExtractor = { pId, assetId ->
+                                    navController.navigate("audio_extractor?projectId=$pId&assetId=$assetId")
+                                }
+                            )
                         }
 
                         composable(
@@ -797,45 +1123,37 @@ class MainActivity : ComponentActivity() {
                             arguments = listOf(navArgument("projectId") { type = NavType.StringType })
                         ) { backStackEntry ->
                             val projectId = backStackEntry.arguments?.getString("projectId")
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("screen_recorder/$projectId", Strings.get(currentLang, "tool_screen_recorder"))
-                            } else {
-                                val projectRepo = remember {
-                                    ProjectRepository(
-                                        context = applicationContext,
-                                        projectDao = appDatabase.projectDao(),
-                                        scriptDao = appDatabase.scriptDao()
-                                    )
-                                }
-                                ScreenRecorderScreen(
-                                    currentLang = currentLang,
-                                    projectRepository = projectRepo,
-                                    scope = lifecycleScope,
-                                    initialProjectId = projectId,
-                                    onNavigateBack = { navController.popBackStack() },
-                                    onNavigateToProject = { pId -> navController.navigate("video_editor/$pId") },
-                                    onNavigateToCompressor = { pId, assetId ->
-                                        navController.navigate("video_compressor?projectId=$pId&assetId=$assetId")
-                                    },
-                                    onNavigateToAudioExtractor = { pId, assetId ->
-                                        navController.navigate("audio_extractor?projectId=$pId&assetId=$assetId")
-                                    }
+                            val projectRepo = remember {
+                                ProjectRepository(
+                                    context = applicationContext,
+                                    projectDao = appDatabase.projectDao(),
+                                    scriptDao = appDatabase.scriptDao()
                                 )
                             }
+                            ScreenRecorderScreen(
+                                currentLang = currentLang,
+                                projectRepository = projectRepo,
+                                scope = lifecycleScope,
+                                initialProjectId = projectId,
+                                onNavigateBack = { navController.popBackStack() },
+                                onNavigateToProject = { pId -> navController.navigate("video_editor/$pId") },
+                                onNavigateToCompressor = { pId, assetId ->
+                                    navController.navigate("video_compressor?projectId=$pId&assetId=$assetId")
+                                },
+                                onNavigateToAudioExtractor = { pId, assetId ->
+                                    navController.navigate("audio_extractor?projectId=$pId&assetId=$assetId")
+                                }
+                            )
                         }
 
                         composable("video_editor") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("video_editor", Strings.get(currentLang, "tool_video_editor"))
-                            } else {
-                                VideoEditorProjectPickerScreen(
-                                    currentLang = currentLang,
-                                    onSelectProject = { projectId ->
-                                        navController.navigate("video_editor/$projectId")
-                                    },
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            VideoEditorProjectPickerScreen(
+                                currentLang = currentLang,
+                                onSelectProject = { projectId ->
+                                    navController.navigate("video_editor/$projectId")
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable(
@@ -843,39 +1161,39 @@ class MainActivity : ComponentActivity() {
                             arguments = listOf(navArgument("projectId") { type = NavType.StringType })
                         ) { backStackEntry ->
                             val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("video_editor/$projectId", Strings.get(currentLang, "tool_video_editor"))
-                            } else {
-                                VideoEditorScreen(
-                                    currentLang = currentLang,
-                                    projectId = projectId,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            VideoEditorScreen(
+                                currentLang = currentLang,
+                                projectId = projectId,
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable("audio_studio") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("audio_studio", Strings.get(currentLang, "tool_audio_studio"))
-                            } else {
-                                AudioStudioDashboardScreen(
-                                    currentLang = currentLang,
-                                    onOpenStudio = { pId, presetId ->
-                                        if (presetId != null) {
-                                            navController.navigate("audio_studio_workspace/$pId?preset=$presetId")
-                                        } else {
-                                            navController.navigate("audio_studio_workspace/$pId")
-                                        }
-                                    },
-                                    onOpenLyricsLibrary = { navController.navigate("lyrics_vocal_studio") },
-                                    onOpenAiScript = { navController.navigate("ai_idea") },
-                                    onOpenMicTest = { navController.navigate("microphone_test") },
-                                    onOpenMasterExport = { pId -> navController.navigate("audio_mastering/$pId") },
-                                    onOpenExportHistory = { navController.navigate("export_history") },
-                                    onOpenRecycleBin = { navController.navigate("recycle_bin") },
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            AudioStudioDashboardScreen(
+                                currentLang = currentLang,
+                                onOpenStudio = { pId, presetId ->
+                                    if (presetId != null) {
+                                        navController.navigate("audio_studio_workspace/$pId?preset=$presetId")
+                                    } else {
+                                        navController.navigate("audio_studio_workspace/$pId")
+                                    }
+                                },
+                                onOpenLyricsLibrary = { navController.navigate("lyrics_vocal_studio") },
+                                onOpenAiScript = {
+                                    navigateOrPromptAuth("ai_idea", Strings.get(currentLang, "ai_idea_title"), ProtectedOperation.AI_SCRIPT_GEN)
+                                },
+                                onOpenMicTest = { navController.navigate("microphone_test") },
+                                onOpenMasterExport = { pId ->
+                                    navigateOrPromptAuth("audio_mastering/$pId", Strings.get(currentLang, "mastering_title"), ProtectedOperation.MEDIA_EXPORT)
+                                },
+                                onOpenExportHistory = {
+                                    navigateOrPromptAuth("export_history", Strings.get(currentLang, "export_history_label"), ProtectedOperation.EXPORT_HISTORY)
+                                },
+                                onOpenRecycleBin = {
+                                    navigateOrPromptAuth("recycle_bin", Strings.get(currentLang, "recycle_bin_title"), ProtectedOperation.ACCOUNT_STORAGE)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable(
@@ -883,7 +1201,7 @@ class MainActivity : ComponentActivity() {
                             arguments = listOf(navArgument("projectId") { type = NavType.StringType })
                         ) { backStackEntry ->
                             val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("audio_mastering/$projectId", Strings.get(currentLang, "mastering_title"))
                             } else {
                                 AudioMasteringScreen(
@@ -897,7 +1215,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("export_history") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("export_history", Strings.get(currentLang, "export_history_label"))
                             } else {
                                 ExportHistoryScreen(
@@ -912,7 +1230,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("recycle_bin") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("recycle_bin", Strings.get(currentLang, "recycle_bin_title"))
                             } else {
                                 RecycleBinScreen(
@@ -923,41 +1241,31 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("microphone_test") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("microphone_test", Strings.get(currentLang, "tool_audio_studio"))
-                            } else {
-                                MicrophoneTestScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            MicrophoneTestScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable("lyrics_vocal_studio") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("lyrics_vocal_studio", Strings.get(currentLang, "lyrics_studio_title"))
-                            } else {
-                                LyricsStudioScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() },
-                                    onCreateQuoteGraphic = { quote ->
-                                        navController.navigate("graphics_studio?quote=${Uri.encode(quote)}")
-                                    }
-                                )
-                            }
+                            LyricsStudioScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() },
+                                onCreateQuoteGraphic = { quote ->
+                                    navController.navigate("graphics_studio?quote=${Uri.encode(quote)}")
+                                }
+                            )
                         }
 
                         composable("script_library") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("script_library", Strings.get(currentLang, "script_library_title"))
-                            } else {
-                                ScriptLibraryScreen(
-                                    currentLang = currentLang,
-                                    onOpenTeleprompter = { scriptId -> navController.navigate("smart_prompter/$scriptId") },
-                                    onNavigateToAiWriter = { navController.navigate("ai_script_writer") },
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            ScriptLibraryScreen(
+                                currentLang = currentLang,
+                                onOpenTeleprompter = { scriptId -> navController.navigate("smart_prompter/$scriptId") },
+                                onNavigateToAiWriter = {
+                                    navigateOrPromptAuth("ai_script_writer", Strings.get(currentLang, "ai_script_writer_title"), ProtectedOperation.AI_SCRIPT_GEN)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable(
@@ -965,19 +1273,17 @@ class MainActivity : ComponentActivity() {
                             arguments = listOf(navArgument("scriptId") { type = NavType.StringType })
                         ) { backStackEntry ->
                             val scriptId = backStackEntry.arguments?.getString("scriptId") ?: ""
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("smart_prompter/$scriptId", Strings.get(currentLang, "tool_teleprompter"))
-                            } else {
-                                SmartTeleprompterScreen(
-                                    currentLang = currentLang,
-                                    scriptId = scriptId,
-                                    onBack = { navController.popBackStack() },
-                                    onNavigateToVideoEditor = { projectId ->
-                                        navController.navigate("video_editor/$projectId")
-                                    },
-                                    onNavigateToProjects = { navController.navigate("projects") }
-                                )
-                            }
+                            SmartTeleprompterScreen(
+                                currentLang = currentLang,
+                                scriptId = scriptId,
+                                onBack = { navController.popBackStack() },
+                                onNavigateToVideoEditor = { projectId ->
+                                    navController.navigate("video_editor/$projectId")
+                                },
+                                onNavigateToProjects = {
+                                    navigateOrPromptAuth("projects", Strings.get(currentLang, "my_projects"), ProtectedOperation.PRIVATE_PROJECTS)
+                                }
+                            )
                         }
 
                         composable(
@@ -993,18 +1299,16 @@ class MainActivity : ComponentActivity() {
                         ) { backStackEntry ->
                             val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
                             val presetId = backStackEntry.arguments?.getString("preset")
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("audio_studio_workspace/$projectId", Strings.get(currentLang, "tool_audio_studio"))
-                            } else {
-                                AudioStudioScreen(
-                                    currentLang = currentLang,
-                                    projectId = projectId,
-                                    initialPresetId = presetId,
-                                    onOpenMicTest = { navController.navigate("microphone_test") },
-                                    onOpenMastering = { navController.navigate("audio_mastering/$projectId") },
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            AudioStudioScreen(
+                                currentLang = currentLang,
+                                projectId = projectId,
+                                initialPresetId = presetId,
+                                onOpenMicTest = { navController.navigate("microphone_test") },
+                                onOpenMastering = {
+                                    navigateOrPromptAuth("audio_mastering/$projectId", Strings.get(currentLang, "mastering_title"), ProtectedOperation.MEDIA_EXPORT)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable(
@@ -1012,18 +1316,16 @@ class MainActivity : ComponentActivity() {
                             arguments = listOf(navArgument("projectId") { type = NavType.StringType })
                         ) { backStackEntry ->
                             val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("audio_studio_workspace/$projectId", Strings.get(currentLang, "tool_audio_studio"))
-                            } else {
-                                AudioStudioScreen(
-                                    currentLang = currentLang,
-                                    projectId = projectId,
-                                    initialPresetId = null,
-                                    onOpenMicTest = { navController.navigate("microphone_test") },
-                                    onOpenMastering = { navController.navigate("audio_mastering/$projectId") },
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            AudioStudioScreen(
+                                currentLang = currentLang,
+                                projectId = projectId,
+                                initialPresetId = null,
+                                onOpenMicTest = { navController.navigate("microphone_test") },
+                                onOpenMastering = {
+                                    navigateOrPromptAuth("audio_mastering/$projectId", Strings.get(currentLang, "mastering_title"), ProtectedOperation.MEDIA_EXPORT)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable(
@@ -1031,22 +1333,20 @@ class MainActivity : ComponentActivity() {
                             arguments = listOf(navArgument("projectId") { type = NavType.StringType })
                         ) { backStackEntry ->
                             val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("audio_studio/$projectId", Strings.get(currentLang, "tool_audio_studio"))
-                            } else {
-                                AudioStudioScreen(
-                                    currentLang = currentLang,
-                                    projectId = projectId,
-                                    initialPresetId = null,
-                                    onOpenMicTest = { navController.navigate("microphone_test") },
-                                    onOpenMastering = { navController.navigate("audio_mastering/$projectId") },
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            AudioStudioScreen(
+                                currentLang = currentLang,
+                                projectId = projectId,
+                                initialPresetId = null,
+                                onOpenMicTest = { navController.navigate("microphone_test") },
+                                onOpenMastering = {
+                                    navigateOrPromptAuth("audio_mastering/$projectId", Strings.get(currentLang, "mastering_title"), ProtectedOperation.MEDIA_EXPORT)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable("ai_idea") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("ai_idea", Strings.get(currentLang, "ai_idea_title"))
                             } else {
                                 AiScriptWriterScreen(
@@ -1059,7 +1359,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("ai_script_writer") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("ai_script_writer", Strings.get(currentLang, "ai_script_writer_title"))
                             } else {
                                 AiScriptWriterScreen(
@@ -1072,7 +1372,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("seo_pkg") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("seo_pkg", Strings.get(currentLang, "tool_seo_package"))
                             } else {
                                 SeoPackageScreen(
@@ -1097,18 +1397,14 @@ class MainActivity : ComponentActivity() {
                             )
                         ) { backStackEntry ->
                             val headline = backStackEntry.arguments?.getString("headline")
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("thumbnail_studio", Strings.get(currentLang, "tool_thumbnail"))
-                            } else {
-                                ThumbnailStudioScreen(
-                                    currentLang = currentLang,
-                                    initialHeadline = headline,
-                                    onBack = { navController.popBackStack() },
-                                    onOpenImageTools = { uriStr ->
-                                        navController.navigate("image_tools?initialUri=${Uri.encode(uriStr)}")
-                                    }
-                                )
-                            }
+                            ThumbnailStudioScreen(
+                                currentLang = currentLang,
+                                initialHeadline = headline,
+                                onBack = { navController.popBackStack() },
+                                onOpenImageTools = { uriStr ->
+                                    navController.navigate("image_tools?initialUri=${Uri.encode(uriStr)}")
+                                }
+                            )
                         }
 
                         composable(
@@ -1122,56 +1418,40 @@ class MainActivity : ComponentActivity() {
                             )
                         ) { backStackEntry ->
                             val quote = backStackEntry.arguments?.getString("quote")
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("graphics_studio", Strings.get(currentLang, "tool_graphics_studio"))
-                            } else {
-                                GraphicsStudioScreen(
-                                    currentLang = currentLang,
-                                    initialQuote = quote,
-                                    onBack = { navController.popBackStack() },
-                                    onOpenImageTools = { uriStr ->
-                                        navController.navigate("image_tools?initialUri=${Uri.encode(uriStr)}")
-                                    }
-                                )
-                            }
+                            GraphicsStudioScreen(
+                                currentLang = currentLang,
+                                initialQuote = quote,
+                                onBack = { navController.popBackStack() },
+                                onOpenImageTools = { uriStr ->
+                                    navController.navigate("image_tools?initialUri=${Uri.encode(uriStr)}")
+                                }
+                            )
                         }
 
                         composable("print_studio") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("print_studio", Strings.get(currentLang, "tool_print_studio"))
-                            } else {
-                                PrintStudioScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() },
-                                    onOpenImageTools = { uriStr ->
-                                        navController.navigate("image_tools?initialUri=${Uri.encode(uriStr)}")
-                                    }
-                                )
-                            }
+                            PrintStudioScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() },
+                                onOpenImageTools = { uriStr ->
+                                    navController.navigate("image_tools?initialUri=${Uri.encode(uriStr)}")
+                                }
+                            )
                         }
 
                         composable("qr_code") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("qr_code", Strings.get(currentLang, "tool_qr_barcode"))
-                            } else {
-                                QrBarcodeScreen(
-                                    currentLang = currentLang,
-                                    context = applicationContext,
-                                    onBack = { navController.popBackStack() },
-                                    onOpenScanner = { navController.navigate("qr_scanner") }
-                                )
-                            }
+                            QrBarcodeScreen(
+                                currentLang = currentLang,
+                                context = applicationContext,
+                                onBack = { navController.popBackStack() },
+                                onOpenScanner = { navController.navigate("qr_scanner") }
+                            )
                         }
 
                         composable("qr_scanner") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("qr_scanner", Strings.get(currentLang, "scanner_title"))
-                            } else {
-                                QrBarcodeScannerScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            QrBarcodeScannerScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable(
@@ -1185,31 +1465,23 @@ class MainActivity : ComponentActivity() {
                             )
                         ) { backStackEntry ->
                             val initialUri = backStackEntry.arguments?.getString("initialUri")
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("image_tools", Strings.get(currentLang, "image_tools_title"))
-                            } else {
-                                ImageToolsScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() },
-                                    onOpenMockup = { navController.navigate("image_mockup") },
-                                    initialImageUri = initialUri
-                                )
-                            }
+                            ImageToolsScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() },
+                                onOpenMockup = { navController.navigate("image_mockup") },
+                                initialImageUri = initialUri
+                            )
                         }
 
                         composable("image_mockup") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("image_mockup", Strings.get(currentLang, "mockup_tools_title"))
-                            } else {
-                                ImageMockupScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            ImageMockupScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable("storage_inspector") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("storage_inspector", Strings.get(currentLang, "storage_inspector_title"))
                             } else {
                                 StorageInspectorScreen(
@@ -1228,7 +1500,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("hook_generator") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("hook_generator", Strings.get(currentLang, "hook_generator_title"))
                             } else {
                                 HookGeneratorScreen(
@@ -1240,26 +1512,18 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable("script_formatter") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("script_formatter", Strings.get(currentLang, "script_formatter_title"))
-                            } else {
-                                ScriptFormatterScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() },
-                                    onNavigateToLibrary = { navController.navigate("script_library") }
-                                )
-                            }
+                            ScriptFormatterScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() },
+                                onNavigateToLibrary = { navController.navigate("script_library") }
+                            )
                         }
 
                         composable("video_compressor") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("video_compressor", Strings.get(currentLang, "video_compressor_title"))
-                            } else {
-                                VideoCompressorScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            VideoCompressorScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable(
@@ -1277,27 +1541,19 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         ) { backStackEntry ->
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("video_compressor", Strings.get(currentLang, "video_compressor_title"))
-                            } else {
-                                VideoCompressorScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() },
-                                    initialProjectId = backStackEntry.arguments?.getString("projectId"),
-                                    initialAssetId = backStackEntry.arguments?.getString("assetId")
-                                )
-                            }
+                            VideoCompressorScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() },
+                                initialProjectId = backStackEntry.arguments?.getString("projectId"),
+                                initialAssetId = backStackEntry.arguments?.getString("assetId")
+                            )
                         }
 
                         composable("audio_extractor") {
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("audio_extractor", Strings.get(currentLang, "audio_extractor_title"))
-                            } else {
-                                AudioExtractorScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() }
-                                )
-                            }
+                            AudioExtractorScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() }
+                            )
                         }
 
                         composable(
@@ -1315,20 +1571,16 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         ) { backStackEntry ->
-                            if (currentUser == null) {
-                                RedirectProtectedRouteToLogin("audio_extractor", Strings.get(currentLang, "audio_extractor_title"))
-                            } else {
-                                AudioExtractorScreen(
-                                    currentLang = currentLang,
-                                    onBack = { navController.popBackStack() },
-                                    initialProjectId = backStackEntry.arguments?.getString("projectId"),
-                                    initialAssetId = backStackEntry.arguments?.getString("assetId")
-                                )
-                            }
+                            AudioExtractorScreen(
+                                currentLang = currentLang,
+                                onBack = { navController.popBackStack() },
+                                initialProjectId = backStackEntry.arguments?.getString("projectId"),
+                                initialAssetId = backStackEntry.arguments?.getString("assetId")
+                            )
                         }
 
                         composable("projects") {
-                            if (currentUser == null) {
+                            if (!isVerifiedAuthenticated) {
                                 RedirectProtectedRouteToLogin("projects", Strings.get(currentLang, "my_projects"))
                             } else {
                                 val projectRepo = remember {
@@ -1351,17 +1603,21 @@ class MainActivity : ComponentActivity() {
 
                         composable("profile") {
                             val user = currentUser
-                            val isAuthed = user != null
-                            val realName = user?.let { u ->
-                                u.displayName?.takeIf { it.isNotBlank() }
-                                    ?: u.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-                                    ?: ""
-                            } ?: ""
+                            val isAuthed = isVerifiedAuthenticated
+                            val realName = if (isAuthed) {
+                                user?.let { u ->
+                                    u.displayName?.takeIf { it.isNotBlank() }
+                                        ?: u.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                                        ?: ""
+                                } ?: ""
+                            } else {
+                                ""
+                            }
                             ProfileScreen(
                                 currentLang = currentLang,
                                 userName = realName,
-                                email = user?.email ?: "",
-                                photoUrl = user?.photoUrl?.toString() ?: "",
+                                email = if (isAuthed) user?.email ?: "" else "",
+                                photoUrl = if (isAuthed) user?.photoUrl?.toString() ?: "" else "",
                                 isAuthenticated = isAuthed,
                                 licensePlan = licensePlan,
                                 licenseStatus = licenseStatus,
@@ -1372,7 +1628,13 @@ class MainActivity : ComponentActivity() {
                                 onNavigateToExportHistory = { navigateOrPromptAuth("export_history", Strings.get(currentLang, "export_history_label"), ProtectedOperation.EXPORT_HISTORY) },
                                 onNavigateToSecurity = {
                                     if (isAuthed) showAccountSecurityDialog = true
-                                    else openAuthScreen(AuthMode.LOGIN, PendingAuthAction("profile", Strings.get(currentLang, "account_security")))
+                                    else if (currentUser != null && !isUserVerified) {
+                                        verificationPendingEmail = currentUser?.email
+                                        authErrorMessage = Strings.get(currentLang, "email_verification_required")
+                                        navController.navigate("email_verification") { launchSingleTop = true }
+                                    } else {
+                                        openAuthScreen(AuthMode.LOGIN, PendingAuthAction("profile", Strings.get(currentLang, "account_security")))
+                                    }
                                 },
                                 onLoginClick = { openAuthScreen(AuthMode.LOGIN, PendingAuthAction("profile", Strings.get(currentLang, "profile"))) },
                                 onSignUpClick = { openAuthScreen(AuthMode.SIGN_UP, PendingAuthAction("profile", Strings.get(currentLang, "profile"))) },
@@ -1383,7 +1645,7 @@ class MainActivity : ComponentActivity() {
 
                         composable("devices") {
                             val user = currentUser
-                            if (user == null) {
+                            if (!isVerifiedAuthenticated || user == null) {
                                 RedirectProtectedRouteToLogin("devices", Strings.get(currentLang, "devices_title"))
                             } else {
                                 DevicesScreen(
@@ -1396,17 +1658,21 @@ class MainActivity : ComponentActivity() {
 
                         composable("settings") {
                             val user = currentUser
-                            val isAuthed = user != null
-                            val realName = user?.let { u ->
-                                u.displayName?.takeIf { it.isNotBlank() }
-                                    ?: u.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
-                                    ?: ""
-                            } ?: ""
+                            val isAuthed = isVerifiedAuthenticated
+                            val realName = if (isAuthed) {
+                                user?.let { u ->
+                                    u.displayName?.takeIf { it.isNotBlank() }
+                                        ?: u.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                                        ?: ""
+                                } ?: ""
+                            } else {
+                                ""
+                            }
                             SettingsScreen(
                                 currentLang = currentLang,
                                 userName = realName,
-                                email = user?.email ?: "",
-                                photoUrl = user?.photoUrl?.toString() ?: "",
+                                email = if (isAuthed) user?.email ?: "" else "",
+                                photoUrl = if (isAuthed) user?.photoUrl?.toString() ?: "" else "",
                                 currentThemeMode = themeMode,
                                 currentUiScale = uiScale,
                                 currentOrientation = orientation,
@@ -1416,7 +1682,7 @@ class MainActivity : ComponentActivity() {
                                 onLanguageChange = { newLang ->
                                     lifecycleScope.launch {
                                         prefsManager.setLanguage(newLang.code)
-                                        if (user != null) {
+                                        if (isAuthed && user != null) {
                                             FirebaseRepository.updateUserLanguage(user.uid, newLang.code)
                                         }
                                     }
@@ -1445,9 +1711,12 @@ class MainActivity : ComponentActivity() {
                                         )
                                         if (result.isSuccess) {
                                             currentUser = null
+                                            isUserVerified = false
+                                            verificationPendingEmail = null
                                             hadAuthenticatedSession = false
                                             licenseStatus = "guest"
                                             licensePlan = "guest"
+                                            trialDaysRemaining = 0
                                             navController.navigate("home") {
                                                 popUpTo(0) { inclusive = true }
                                             }
@@ -1514,7 +1783,7 @@ class MainActivity : ComponentActivity() {
                         FeatureDiscoverySheet(
                             currentLang = currentLang,
                             info = info,
-                            isAuthenticated = currentUser != null,
+                            isAuthenticated = isVerifiedAuthenticated,
                             onOpenTool = {
                                 discoveryToolId = null
                                 val route = AuthGateManager.mapToolIdToRoute(discoverId)
@@ -1534,73 +1803,76 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Account Security Dialog for Authenticated Users
-                    if (showAccountSecurityDialog && currentUser != null) {
+                    // Account Security Dialog for Verified Authenticated Users
+                    if (showAccountSecurityDialog && isVerifiedAuthenticated && currentUser != null) {
                         val authed = currentUser!!
                         val emailStr = authed.email.orEmpty()
                         val hasPasswordProvider = authed.providerData.any { it.providerId == EmailAuthProvider.PROVIDER_ID }
-                        AlertDialog(
-                            onDismissRequest = { showAccountSecurityDialog = false },
-                            containerColor = Color(0xFF131D31),
-                            title = {
-                                Text(
-                                    text = Strings.get(currentLang, "account_security"),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
-                            text = {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (emailStr.isNotBlank()) {
-                                        Text(
-                                            text = "${Strings.get(currentLang, "email_label")}: $emailStr",
-                                            color = Color(0xFFCBD5E1),
-                                            fontSize = 13.sp
-                                        )
-                                    }
-                                    if (hasPasswordProvider && emailStr.isNotBlank()) {
-                                        Button(
+                        val securityDir = if (currentLang.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+                        CompositionLocalProvider(LocalLayoutDirection provides securityDir) {
+                            AlertDialog(
+                                onDismissRequest = { showAccountSecurityDialog = false },
+                                containerColor = Color(0xFF131D31),
+                                title = {
+                                    Text(
+                                        text = Strings.get(currentLang, "account_security"),
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        if (emailStr.isNotBlank()) {
+                                            Text(
+                                                text = "${Strings.get(currentLang, "email_label")}: $emailStr",
+                                                color = Color(0xFFCBD5E1),
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                        if (hasPasswordProvider && emailStr.isNotBlank()) {
+                                            Button(
+                                                onClick = {
+                                                    performPasswordReset(emailStr)
+                                                    showAccountSecurityDialog = false
+                                                    android.widget.Toast.makeText(
+                                                        this@MainActivity,
+                                                        Strings.get(currentLang, "password_reset_neutral_sent"),
+                                                        android.widget.Toast.LENGTH_LONG
+                                                    ).show()
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(Strings.get(currentLang, "send_reset_link"), color = Color.White)
+                                            }
+                                        }
+                                        OutlinedButton(
                                             onClick = {
-                                                performPasswordReset(emailStr)
                                                 showAccountSecurityDialog = false
-                                                android.widget.Toast.makeText(
-                                                    this@MainActivity,
-                                                    Strings.get(currentLang, "password_reset_sent"),
-                                                    android.widget.Toast.LENGTH_LONG
-                                                ).show()
+                                                navController.navigate("devices")
                                             },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text(Strings.get(currentLang, "send_reset_link"), color = Color.White)
+                                            Text(Strings.get(currentLang, "devices_title"), color = Color(0xFF38BDF8))
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                showAccountSecurityDialog = false
+                                                navController.navigate("settings")
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(Strings.get(currentLang, "settings"), color = Color.White)
                                         }
                                     }
-                                    OutlinedButton(
-                                        onClick = {
-                                            showAccountSecurityDialog = false
-                                            navController.navigate("devices")
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(Strings.get(currentLang, "devices_title"), color = Color(0xFF38BDF8))
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            showAccountSecurityDialog = false
-                                            navController.navigate("settings")
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(Strings.get(currentLang, "settings"), color = Color.White)
+                                },
+                                confirmButton = {
+                                    TextButton(onClick = { showAccountSecurityDialog = false }) {
+                                        Text(Strings.get(currentLang, "close"), color = Color(0xFF38BDF8))
                                     }
                                 }
-                            },
-                            confirmButton = {
-                                TextButton(onClick = { showAccountSecurityDialog = false }) {
-                                    Text(Strings.get(currentLang, "close"), color = Color(0xFF38BDF8))
-                                }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
             }

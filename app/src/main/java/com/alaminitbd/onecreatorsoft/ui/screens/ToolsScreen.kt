@@ -74,6 +74,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.alaminitbd.onecreatorsoft.auth.AuthGateManager
+import com.alaminitbd.onecreatorsoft.auth.RouteAccess
 import com.alaminitbd.onecreatorsoft.i18n.AppLanguage
 import com.alaminitbd.onecreatorsoft.i18n.Strings
 import com.alaminitbd.onecreatorsoft.ui.components.AppLogo
@@ -549,7 +551,10 @@ fun ToolsScreen(
                                 currentLang = currentLang,
                                 tool = tool,
                                 onClick = {
-                                    if (!isAuthenticated && onDiscoverTool != null) {
+                                    val isPublicTool = AuthGateManager.classifyRoute(
+                                        AuthGateManager.mapToolIdToRoute(tool.id)
+                                    ) == RouteAccess.PUBLIC
+                                    if (!isAuthenticated && !isPublicTool && onDiscoverTool != null) {
                                         onDiscoverTool(tool.id)
                                     } else {
                                         onNavigateToTool(tool.id)

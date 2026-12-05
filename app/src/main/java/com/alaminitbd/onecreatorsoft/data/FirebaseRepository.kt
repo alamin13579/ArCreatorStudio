@@ -7,12 +7,21 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import com.alaminitbd.onecreatorsoft.auth.AuthEmailValidator
+import com.alaminitbd.onecreatorsoft.auth.AuthErrorClassifier
+import com.alaminitbd.onecreatorsoft.auth.AuthFlowErrorKind
+import com.alaminitbd.onecreatorsoft.auth.EmailNotVerifiedException
+import com.alaminitbd.onecreatorsoft.auth.EmailRegisterResult
+import com.alaminitbd.onecreatorsoft.auth.EmailSignInResult
+import com.alaminitbd.onecreatorsoft.auth.InvalidEmailFormatException
+import com.alaminitbd.onecreatorsoft.auth.PasswordResetResult
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.FirebaseApp
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.database.DataSnapshot
@@ -115,22 +124,70 @@ object FirebaseRepository {
 
     class AccountBlockedException(message: String = "ACCOUNT_BLOCKED") : Exception(message)
 
-    suspend fun signInWithEmail(email: String, pass: String): Result<FirebaseUser> {
+    fun isUserVerified(user: FirebaseUser?): Boolean = user?.isEmailVerified == true
+
+    internal fun hasVerifiedOwnerAccess(
+        currentUid: String?,
+        isEmailVerified: Boolean,
+        targetUid: String? = null
+    ): Boolean {
+        if (currentUid.isNullOrBlank() || !isEmailVerified) return false
+        return targetUid == null || (targetUid.isNotBlank() && currentUid == targetUid)
+    }
+
+    private suspend fun refreshVerifiedToken(user: FirebaseUser) {
+        if (!user.isEmailVerified) return
+        try {
+            user.getIdToken(true).await()
+        } catch (e: Exception) {
+            Log.w(TAG, "Non-fatal getIdToken(true) refresh warning", e)
+        }
+    }
+
+    suspend fun signInWithEmail(email: String, pass: String): Result<EmailSignInResult> {
+        val cleanEmail = AuthEmailValidator.normalize(email)
+        if (!AuthEmailValidator.isValidEmail(cleanEmail)) {
+            return Result.failure(InvalidEmailFormatException())
+        }
+        if (pass.isBlank()) {
+            return Result.failure(IllegalArgumentException("Password is required."))
+        }
         val authInstance = auth ?: return Result.failure(IllegalStateException("FirebaseAuth not initialized"))
         return try {
-            val res = authInstance.signInWithEmailAndPassword(email.trim(), pass).await()
+            val res = authInstance.signInWithEmailAndPassword(cleanEmail, pass).await()
             val u = res.user ?: throw IllegalStateException("User is null after sign in")
-            Result.success(u)
+            try {
+                u.reload().await()
+            } catch (e: FirebaseAuthInvalidUserException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Non-fatal user.reload() warning during signInWithEmail", e)
+            }
+            if (u.isEmailVerified) {
+                refreshVerifiedToken(u)
+                Result.success(EmailSignInResult.Verified(u))
+            } else {
+                Result.success(
+                    EmailSignInResult.VerificationRequired(
+                        user = u,
+                        email = u.email ?: cleanEmail
+                    )
+                )
+            }
         } catch (e: Exception) {
             Log.e(TAG, "signInWithEmail failed", e)
             Result.failure(e)
         }
     }
 
-    suspend fun registerWithEmail(email: String, pass: String, displayName: String): Result<FirebaseUser> {
+    suspend fun registerWithEmail(email: String, pass: String, displayName: String): Result<EmailRegisterResult> {
+        val cleanEmail = AuthEmailValidator.normalize(email)
+        if (!AuthEmailValidator.isValidEmail(cleanEmail)) {
+            return Result.failure(InvalidEmailFormatException())
+        }
         val authInstance = auth ?: return Result.failure(IllegalStateException("FirebaseAuth not initialized"))
         return try {
-            val res = authInstance.createUserWithEmailAndPassword(email.trim(), pass).await()
+            val res = authInstance.createUserWithEmailAndPassword(cleanEmail, pass).await()
             val u = res.user ?: throw IllegalStateException("User is null after registration")
             if (displayName.isNotBlank()) {
                 val updateReq = com.google.firebase.auth.userProfileChangeRequest {
@@ -138,32 +195,116 @@ object FirebaseRepository {
                 }
                 u.updateProfile(updateReq).await()
             }
-            Result.success(u)
+            val registeredEmail = u.email ?: cleanEmail
+            try {
+                u.sendEmailVerification().await()
+                Result.success(EmailRegisterResult.VerificationSent(user = u, email = registeredEmail))
+            } catch (e: Exception) {
+                Log.w(TAG, "Created user but sendEmailVerification failed", e)
+                Result.success(
+                    EmailRegisterResult.CreatedVerificationSendFailed(
+                        user = u,
+                        email = registeredEmail,
+                        cause = e
+                    )
+                )
+            }
         } catch (e: Exception) {
             Log.e(TAG, "registerWithEmail failed", e)
             Result.failure(e)
         }
     }
 
-    suspend fun sendPasswordResetEmail(email: String): Result<Unit> {
-        val cleanEmail = email.trim()
-        if (cleanEmail.isBlank()) {
-            return Result.failure(IllegalArgumentException("Email address is required."))
+    /**
+     * Reloads current FirebaseUser verification state from server.
+     * Returns true if email is now verified, false if still unverified.
+     */
+    suspend fun refreshUserVerification(user: FirebaseUser? = auth?.currentUser): Result<Boolean> {
+        val target = user ?: return Result.failure(IllegalStateException("No signed-in user"))
+        return try {
+            target.reload().await()
+            if (target.isEmailVerified) {
+                refreshVerifiedToken(target)
+            }
+            Result.success(target.isEmailVerified)
+        } catch (e: Exception) {
+            Log.e(TAG, "refreshUserVerification failed", e)
+            Result.failure(e)
         }
-        val authInstance = auth ?: return Result.failure(IllegalStateException("FirebaseAuth not initialized"))
+    }
+
+    /**
+     * Reloads verification status first; if already verified returns Result.success(true),
+     * otherwise dispatches verification email and returns Result.success(false).
+     */
+    suspend fun resendVerificationEmail(user: FirebaseUser? = auth?.currentUser): Result<Boolean> {
+        val target = user ?: return Result.failure(IllegalStateException("No signed-in user"))
+        return try {
+            try {
+                target.reload().await()
+            } catch (e: FirebaseAuthInvalidUserException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Non-fatal reload warning before resendVerificationEmail", e)
+            }
+            if (target.isEmailVerified) {
+                refreshVerifiedToken(target)
+                return Result.success(true)
+            }
+            target.sendEmailVerification().await()
+            Result.success(false)
+        } catch (e: Exception) {
+            Log.e(TAG, "resendVerificationEmail failed", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Password recovery with strict email validation and non-enumeration safety:
+     * FirebaseAuthInvalidUserException maps to NeutralSent so callers never reveal account existence.
+     */
+    suspend fun requestPasswordReset(email: String): PasswordResetResult {
+        val cleanEmail = AuthEmailValidator.normalize(email)
+        if (!AuthEmailValidator.isValidEmail(cleanEmail)) {
+            return PasswordResetResult.Failure(
+                errorKind = AuthFlowErrorKind.INVALID_EMAIL,
+                cause = InvalidEmailFormatException()
+            )
+        }
+        val authInstance = auth ?: return PasswordResetResult.Failure(
+            errorKind = AuthFlowErrorKind.AUTH_NOT_INITIALIZED,
+            cause = IllegalStateException("FirebaseAuth not initialized")
+        )
         return try {
             authInstance.sendPasswordResetEmail(cleanEmail).await()
-            Result.success(Unit)
+            PasswordResetResult.NeutralSent
+        } catch (_: FirebaseAuthInvalidUserException) {
+            // Do not leak whether an email address is registered
+            PasswordResetResult.NeutralSent
         } catch (e: Exception) {
-            Log.e(TAG, "sendPasswordResetEmail failed", e)
-            Result.failure(e)
+            val kind = AuthErrorClassifier.classifyFirebaseError(e)
+            if (kind == AuthFlowErrorKind.USER_NOT_FOUND_SAFE) {
+                PasswordResetResult.NeutralSent
+            } else {
+                Log.e(TAG, "requestPasswordReset failed: $kind", e)
+                PasswordResetResult.Failure(kind, e)
+            }
+        }
+    }
+
+    suspend fun sendPasswordResetEmail(email: String): Result<Unit> {
+        return when (val outcome = requestPasswordReset(email)) {
+            is PasswordResetResult.NeutralSent -> Result.success(Unit)
+            is PasswordResetResult.Failure -> Result.failure(
+                outcome.cause ?: IllegalStateException("Password reset failed: ${outcome.errorKind}")
+            )
         }
     }
 
     /**
      * Requirement 5: Save user's selected language in users/{uid}.language instead of hardcoding 'bn'.
      * Requirement: Idempotent initialization. Check if user is blocked. Return Result<UserAccountState>.
-     * If user is blocked, returns Result.failure(AccountBlockedException()).
+     * Never initializes trial/user/device records for unverified accounts.
      */
     suspend fun initializeUserAndLicense(
         uid: String,
@@ -174,6 +315,11 @@ object FirebaseRepository {
         model: String,
         language: String
     ): Result<UserAccountState> {
+        val current = auth?.currentUser
+        if (current == null || current.uid != uid || !current.isEmailVerified) {
+            Log.w(TAG, "Refusing user/license initialization for unverified or mismatched user: $uid")
+            return Result.failure(EmailNotVerifiedException())
+        }
         val db = firestore ?: return Result.failure(IllegalStateException("Firestore not initialized"))
         return try {
             val userRef = db.collection("users").document(uid)
@@ -248,7 +394,8 @@ object FirebaseRepository {
      * Requirement 5: Updates users/{uid}.language when language preference changes
      */
     suspend fun updateUserLanguage(uid: String, language: String) {
-        if (uid.isBlank() || auth?.currentUser == null) return
+        val user = auth?.currentUser
+        if (!hasVerifiedOwnerAccess(user?.uid, user?.isEmailVerified == true, uid)) return
         val db = firestore ?: return
         try {
             db.collection("users").document(uid).update("language", language).await()
@@ -262,7 +409,8 @@ object FirebaseRepository {
      * and compare against trialStart.
      */
     suspend fun getLicense(uid: String): LicenseInfo? {
-        if (uid.isBlank() || auth?.currentUser == null) return null
+        val user = auth?.currentUser
+        if (!hasVerifiedOwnerAccess(user?.uid, user?.isEmailVerified == true, uid)) return null
         val db = firestore ?: return null
         return try {
             val doc = db.collection("licenses").document(uid).get().await()
@@ -317,7 +465,8 @@ object FirebaseRepository {
     }
 
     suspend fun getUserDevices(uid: String): List<DeviceRecord> {
-        if (uid.isBlank() || auth?.currentUser == null) return emptyList()
+        val user = auth?.currentUser
+        if (!hasVerifiedOwnerAccess(user?.uid, user?.isEmailVerified == true, uid)) return emptyList()
         val db = firestore ?: return emptyList()
         return try {
             val query = db.collection("devices").whereEqualTo("uid", uid).get().await()
@@ -338,7 +487,8 @@ object FirebaseRepository {
     }
 
     suspend fun removeDevice(deviceId: String, uid: String) {
-        if (uid.isBlank() || auth?.currentUser == null) return
+        val user = auth?.currentUser
+        if (deviceId.isBlank() || !hasVerifiedOwnerAccess(user?.uid, user?.isEmailVerified == true, uid)) return
         val db = firestore ?: return
         try {
             db.collection("devices").document("${uid}_$deviceId").delete().await()
@@ -348,7 +498,8 @@ object FirebaseRepository {
     }
 
     suspend fun getAnnouncements(langCode: String? = null): List<Announcement> {
-        if (auth?.currentUser == null) return emptyList()
+        val user = auth?.currentUser
+        if (!hasVerifiedOwnerAccess(user?.uid, user?.isEmailVerified == true)) return emptyList()
         val db = firestore ?: return emptyList()
         return try {
             val snapshot = db.collection("announcements").get().await()
@@ -394,7 +545,8 @@ object FirebaseRepository {
     }
 
     fun setRealtimePresence(uid: String, online: Boolean) {
-        if (uid.isBlank() || (online && auth?.currentUser == null)) return
+        val user = auth?.currentUser
+        if (!hasVerifiedOwnerAccess(user?.uid, user?.isEmailVerified == true, uid)) return
         try {
             val db = rtdb ?: return
             val presenceRef = db.getReference("presence").child(uid)
@@ -410,6 +562,8 @@ object FirebaseRepository {
     }
 
     suspend fun getRealtimeOnlineCount(): Int {
+        val user = auth?.currentUser
+        if (!hasVerifiedOwnerAccess(user?.uid, user?.isEmailVerified == true)) return -1
         return try {
             val db = rtdb ?: return -1
             val snapshot = db.getReference("presence").get().await()

@@ -540,11 +540,6 @@ class VideoEditorViewModel(
         quality: CompressionQualityPreset = CompressionQualityPreset.BALANCED,
         onComplete: (File?) -> Unit
     ) {
-        if (!com.alaminitbd.onecreatorsoft.auth.AuthGateManager.isAuthenticated()) {
-            _state.update { it.copy(isExporting = false, errorMessage = "Authentication required to export video.") }
-            onComplete(null)
-            return
-        }
         viewModelScope.launch {
             val current = _state.value
             _state.update {
