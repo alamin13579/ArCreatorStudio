@@ -115,11 +115,18 @@ object FirebaseRepository {
 
     class AccountBlockedException(message: String = "ACCOUNT_BLOCKED") : Exception(message)
 
+    class EmailVerificationRequiredException : Exception("EMAIL_VERIFICATION_REQUIRED")
+
     suspend fun signInWithEmail(email: String, pass: String): Result<FirebaseUser> {
         val authInstance = auth ?: return Result.failure(IllegalStateException("FirebaseAuth not initialized"))
         return try {
             val res = authInstance.signInWithEmailAndPassword(email.trim(), pass).await()
             val u = res.user ?: throw IllegalStateException("User is null after sign in")
+            u.reload().await()
+            if (!u.isEmailVerified) {
+                authInstance.signOut()
+                throw EmailVerificationRequiredException()
+            }
             Result.success(u)
         } catch (e: Exception) {
             Log.e(TAG, "signInWithEmail failed", e)
@@ -138,6 +145,7 @@ object FirebaseRepository {
                 }
                 u.updateProfile(updateReq).await()
             }
+            u.sendEmailVerification().await()
             Result.success(u)
         } catch (e: Exception) {
             Log.e(TAG, "registerWithEmail failed", e)
