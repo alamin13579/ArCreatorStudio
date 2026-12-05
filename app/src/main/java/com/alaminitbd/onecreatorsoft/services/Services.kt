@@ -96,9 +96,14 @@ object ExternalIntentService {
 }
 
 object BillingService {
+    /**
+     * Fail closed until a real Play Billing client, verified product catalogue,
+     * and trusted purchase-entitlement verification are configured.
+     *
+     * This deliberately never reports a successful purchase or grants access.
+     */
     fun subscribe(context: Context, planId: String, onResult: (String) -> Unit) {
-        // Play Billing integration placeholder as requested
-        onResult("Google Play Billing will be connected in Step 6 for plan: $planId")
+        onResult("Purchases are temporarily unavailable. No payment or subscription was started.")
     }
 }
 
